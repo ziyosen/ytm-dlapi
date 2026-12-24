@@ -82,6 +82,12 @@ app.get('/', (req, res) => {
     res.sendFile(`${FRONTEND}/index.html`);
 });
 
+/* Health check ringan (tanpa resolve lagu) untuk cek deploy/rotasi */
+app.get('/health', (req, res) => {
+    const { sisaCooldown } = require('./ytdlp.js');
+    res.status(200).json({ ok: true, cooldownBotCheckDetik: sisaCooldown() });
+});
+
 /* --------------------------------- Routes -------------------------------- */
 app.use('/api/', search);
 app.use('/api/get', get);

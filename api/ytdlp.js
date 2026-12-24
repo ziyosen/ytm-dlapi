@@ -65,8 +65,10 @@ function argsDasar() {
         '--no-playlist',
         '--no-cache-dir',
         '--socket-timeout', '20',
-        '--retries', '2',
-        '--extractor-retries', '2',
+        // Tanpa retry internal: satu jalur utama + satu fallback diatur
+        // di infoLaguInti(). Retry berlapis hanya memperparah bot-check.
+        '--retries', '0',
+        '--extractor-retries', '0',
         // UA harus SAMA dengan yang dipakai api/stream.js saat streaming ke
         // googlevideo — kalau berbeda, googlevideo menjawab 403.
         '--user-agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36',
@@ -184,11 +186,51 @@ const MAKS_CACHE = 80;
    bot-check yang kemarin bikin skip massal. */
 const inflight = new Map();
 
+/* ===== SATU RESOLVE PADA SATU WAKTU (pola bot musik Telegram) =====
+   Semaphore global maks 1 proses yt-dlp. Klik cepat / prefetch /
+   beberapa tab tidak lagi menembak YouTube bersamaan — pekerjaan
+   berikutnya antre sebentar, bukan balapan. */
+let slotDipakai = false;
+const antreSlot = [];
+function denganSlot(fn) {
+    return new Promise(function (resolve, reject) {
+        const jalan = function () {
+            slotDipakai = true;
+            Promise.resolve().then(fn).then(
+                function (v) { slotDipakai = false; const n = antreSlot.shift(); if (n) n(); resolve(v); },
+                function (e) { slotDipakai = false; const n = antreSlot.shift(); if (n) n(); reject(e); }
+            );
+        };
+        if (slotDipakai) antreSlot.push(jalan);
+        else jalan();
+    });
+}
+
+/* ===== COOLDOWN BOT-CHECK (circuit breaker) =====
+   Sekali YouTube menjawab bot-check/429, resolve BERHENTI total
+   selama cooldown. Tanpa ini, frontend+server retry beruntun dan
+   hukuman IP makin lama (penyebab skip massal dulu). Lagu yang URL-nya
+   sudah ada di cache tetap bisa diputar selama cooldown. */
+const COOLDOWN_MS = 90 * 1000;
+let cooldownSampai = 0;
+
+function iniBotCheck(pesan) {
+    return /Sign in to confirm|not a bot|HTTP Error 429|Too Many Requests|page needs to be reloaded/i.test(String(pesan || ''));
+}
+
+function errorCooldown() {
+    const sisa = Math.max(1, Math.ceil((cooldownSampai - Date.now()) / 1000));
+    const e = new Error('YouTube sedang membatasi akses server (bot-check). Coba lagi dalam ' + sisa + ' detik.');
+    e.code = 'BOT_CHECK_COOLDOWN';
+    e.retryAfterSec = sisa;
+    return e;
+}
+
 function resolveSekali(videoId, paksa, client) {
     const kunci = videoId + '|' + (client || '') + '|' + (paksa ? '1' : '0');
     const ada = inflight.get(kunci);
     if (ada) return ada;
-    const p = infoLaguInti(videoId, paksa, client);
+    const p = denganSlot(function () { return infoLaguInti(videoId, paksa, client); });
     inflight.set(kunci, p);
     /* Bersihkan setelah selesai (sukses maupun gagal) — tidak menelan
        error, hanya melepaskan slot supaya request berikutnya bebas. */
@@ -213,41 +255,44 @@ async function infoLaguInti(videoId, paksa, client) {
         if (c && now - c.at < TTL) return c.data;
     }
 
-    const tambahan = [];
-    if (client) tambahan.push('--extractor-args', 'youtube:player_client=' + client);
+    /* Cooldown aktif? Gagal cepat dengan pesan jelas, JANGAN tembak
+       YouTube lagi. (Cache hit sudah kembali di atas sebelum titik ini.) */
+    if (Date.now() < cooldownSampai) throw errorCooldown();
 
-    /* Retry dengan backoff: YouTube kadang menjawab "The page needs to be
-       reloaded" (bot-check sementara) — biasanya pulih dalam beberapa detik.
-       Coba ulang maksimal 2x dengan jeda 3s lalu 8s sebelum menyerah. */
+    /* SATU JALUR UTAMA + SATU FALLBACK, tanpa retry berlapis:
+       utama = client default, fallback = client 'tv' (fingerprint
+       berbeda, kadang lolos saat client utama kena bot-check).
+       Kalau client dipaksa pemanggil, hanya client itu yang dicoba. */
+    async function cobaResolve(clientCoba) {
+        const tambahan = clientCoba
+            ? ['--extractor-args', 'youtube:player_client=' + clientCoba]
+            : [];
+        return jalankan(
+            ['-J', '-f', 'bestaudio[ext=m4a]/bestaudio/best'].concat(argsDasar(), tambahan, [
+                'https://www.youtube.com/watch?v=' + videoId
+            ])
+        );
+    }
+
     let out = null;
-    let terakhirErr = null;
-    /* Rute: 3x dengan client normal, lalu 1x fallback client 'tv' — kadang
-       bot-check hanya mengenai fingerprint client utama. */
-    const rute = [null, null, null, 'tv'];
-    for (let coba = 0; coba < rute.length; coba++) {
-        const clientFallback = rute[coba];
-        const tambahanCoba = clientFallback
-            ? tambahan.concat(['--extractor-args', 'youtube:player_client=' + clientFallback])
-            : tambahan;
+    try {
+        out = await cobaResolve(client || '');
+    } catch (e1) {
+        if (client) {
+            if (iniBotCheck(e1 && e1.message)) { cooldownSampai = Date.now() + COOLDOWN_MS; throw errorCooldown(); }
+            throw e1;
+        }
         try {
-            out = await jalankan(
-                ['-J', '-f', 'bestaudio[ext=m4a]/bestaudio/best'].concat(argsDasar(), tambahanCoba, [
-                    'https://www.youtube.com/watch?v=' + videoId
-                ])
-            );
-            break;
-        } catch (e) {
-            terakhirErr = e;
-            const pesan = String(e && e.message || e);
-            const bolehUlang = /reloaded|Sign in|bot|429|temporary/i.test(pesan);
-            if (coba < rute.length - 1 && bolehUlang) {
-                await new Promise(function (r) { setTimeout(r, coba === 0 ? 3000 : 8000); });
-                continue;
+            out = await cobaResolve('tv');
+        } catch (e2) {
+            if (iniBotCheck(e1 && e1.message) || iniBotCheck(e2 && e2.message)) {
+                cooldownSampai = Date.now() + COOLDOWN_MS;
+                throw errorCooldown();
             }
-            throw e;
+            throw e2;
         }
     }
-    if (!out) throw terakhirErr || new Error('Resolve gagal');
+    if (!out) throw new Error('Resolve gagal');
 
     let d;
     try {
@@ -279,22 +324,16 @@ function lupakan(videoId, client) {
     cache.delete(videoId + '|' + (client || ''));
 }
 
-/* ===== BALAPAN SUMBER (pola AnnieXMusic: race_ytdlp_and_api) =====
-   Umunnya resolve pertama berhasil dari cache penerbangan (dedupe) di
-   atas. Kalau dua client berbeda diminta bersamaan (?client= vs kunci
-   default), biarkan keduanya jalan; yang pertama berhasil yang dipakai
-   — mengurangi p99 latency saat salah satu fingerprint kena bot-check.
-   Fungsi ini opsional bagi pemanggil; default infoLagu tetap cepat
-   dari cache/inflight. */
-async function infoLaguBalap(videoId, paksa) {
-    /* Race BERTAHAP (koreksi Muse QA pasca-7422bbb): Promise.any barengan
-       menggandakan trafik resolve per lagu — saat YouTube menghukum IP,
-       keduanya sama-sama 502. Sekarang: default dulu; kalau gagal baru 'tv'. */
-    try {
-        return await resolveSekali(videoId, paksa, '');
-    } catch (e) {
-        return resolveSekali(videoId, paksa, 'tv');
-    }
+/* Nama lama dipertahankan untuk kompatibilitas pemanggil lama.
+   TIDAK ada balapan lagi: infoLagu() sendiri sudah satu jalur utama
+   (default) + satu fallback ('tv'), bergantian lewat semaphore. */
+function infoLaguBalap(videoId, paksa) {
+    return infoLagu(videoId, paksa, '');
+}
+
+/* Sisa cooldown bot-check dalam detik (0 = tidak cooldown) */
+function sisaCooldown() {
+    return Math.max(0, Math.ceil((cooldownSampai - Date.now()) / 1000));
 }
 
 /* API publik: cek cache -> inflight dedupe -> resolve baru. */
@@ -307,4 +346,4 @@ function infoLagu(videoId, paksa, client) {
     return resolveSekali(videoId, paksa, client);
 }
 
-module.exports = { infoLagu: infoLagu, lupakan: lupakan, dapatkanBinary: dapatkanBinary, infoLaguBalap: infoLaguBalap };
+module.exports = { infoLagu: infoLagu, lupakan: lupakan, dapatkanBinary: dapatkanBinary, infoLaguBalap: infoLaguBalap, sisaCooldown: sisaCooldown };

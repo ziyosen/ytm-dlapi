@@ -1,6 +1,22 @@
 # ytm-dlapi
 
-🎵 A Youtube Music Downloader/API Running on Express 🖥️
+🎵 Pemutar musik YouTube Music — Express + yt-dlp (backend) dan Astro (Web UI).
+Streaming online saja: lagu tidak diunduh/disimpan, tanpa ffmpeg.
+
+Fitur: cari lagu/album, putar dari link, playlist, dan mix radio (RD…),
+antrean dengan lanjut otomatis.
+
+Logika pemutaran (rapi seperti bot musik Telegram):
+- Satu lagu aktif, satu resolve pada satu waktu (semaphore server).
+- Satu jalur utama (client default) + satu fallback (`tv`), tanpa retry berlapis.
+- Prefetch hanya satu lagu berikutnya, setelah lagu aktif benar-benar berbunyi.
+- Bot-check/429 memicu cooldown 90 detik (HTTP 429 + `Retry-After`),
+  bukan retry/skip massal.
+- Dua kegagalan beruntun di frontend = berhenti dengan pesan jelas.
+
+Build UI: `npm run build:ui` (sumber di `ui/`, hasil statis di `public/`).
+Jalankan: `npm start` lalu buka `http://localhost:3000`.
+Health check: `GET /health`.
 
 ### A Quick Front-End that I created 😑
 ![Example Frontend](/example-frontend/example-frontend.png)
@@ -40,25 +56,14 @@
 - Streams a song when given a YouTube videoId, returns a readableStream
 - Method: **GET**
 
-## Downloading
+## Link, Playlist & Mix Radio
 
-### /api/download/song/${videoId}
+### /api/get/url?url={link YouTube / YouTube Music}
 
-- Downloads a song when given a videoId. Returns a buffer of the song with proper filename and tags, whenever parameters are added.
+- Link satu lagu -> `{ type:'song', track }`
+- Link playlist/album/mix radio (RD…) -> `{ type:'collection', name, tracks, startIndex }`
 - Method: **GET**
 
-Parameters that can be used **(Album, Artist, Year, Track Number, Title, Cover)**
-
-  #### Examples: 
-  (Downloading a song with tags)
-  ```
-  /api/download/song/lXcX5llJeko?artist=The Fray&title=How To Save A Life&album=How To Save A Life&cover=https://lh3.googleusercontent.com/sB9QbA0jMTQ_4xKJdqt7tUEm_GPazioRHhZ4WWRuTKt7k9yVIKiYbAlpjYKGymR5Ru14e6W0Ta9WbT34=w544-h544-l90-rj
-  ```
-  (Downloading a song with full tags)
-  ```
-  /api/download/song/MT1j4LS8h8U?artist=Rick Astley&album=Together Forever EP&title=Together Forever (Reimagined)&cover=https://lh3.googleusercontent.com/zSpiBkVK0CY7wTa1xwmQCeAaF6196AFt456eTG6wonaYP_s7MxbkV6tvZ2oCAHLpRrqJXqIpxpTw8hFH=w544-h544-l90-rj&year=2022&track=2
-  ```
-  
 # Local Installation
 
 ### Requirements

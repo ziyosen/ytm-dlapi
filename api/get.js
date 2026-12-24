@@ -167,31 +167,17 @@ async function albumInfo(albumId) {
 
 /* ============================== Satu video =============================== */
 async function videoInfo(videoId) {
-    // Coba beberapa player client — kalau satu diblokir ("Sign in to
-    // confirm you're not a bot"), client lain kadang masih lolos.
-    /* Paralel race: jalankan 2 client bersamaan; yang sukses duluan menang.
-       Dulu sequential 4 client → kalau kena client lambat/gagal, tunggu bisa ±1 menit. */
-    const CLIENTS = ['', 'tv', 'android_vr', 'mweb'];
-    let terakhir = null;
-    for (let g = 0; g < CLIENTS.length; g += 2) {
-        const grup = CLIENTS.slice(g, g + 2).map(function (c) {
-            return infoLagu(videoId, false, c).then(function (d) {
-                return {
-                    videoId: d.videoId,
-                    title: d.title,
-                    artist: d.artist,
-                    cover: d.cover,
-                    duration: d.duration
-                };
-            });
-        });
-        try {
-            return await Promise.any(grup);
-        } catch (e) {
-            terakhir = e;
-        }
-    }
-    throw terakhir || new Error('Video tidak bisa dibaca');
+    /* Satu resolve saja: infoLagu() sudah mengatur satu jalur utama
+       (client default) + satu fallback ('tv'), bergantian lewat
+       semaphore, dengan cooldown bot-check. Tidak ada race paralel. */
+    const d = await infoLagu(videoId, false, '');
+    return {
+        videoId: d.videoId,
+        title: d.title,
+        artist: d.artist,
+        cover: d.cover,
+        duration: d.duration
+    };
 }
 
 /* ====================== Mix / Radio queue (RD...) ========================
@@ -219,10 +205,8 @@ async function mixQueue(listId, videoId) {
     };
     if (videoId) body.videoId = videoId;
 
-    /* Catatan: endpoint youtubei kadang menolak IP tertentu (mis. IP Vercel)
-       dengan 403 bila request terlihat "polos". Pakai UA Chrome penuh dan
-       TANPA parameter key (endpoint publik tetap berfungsi tanpa key).
-       Kalau tetap 403, coba sekali lagi dengan client IOS. */
+    /* Satu jalur utama + satu fallback saja (tanpa key, lalu dengan key).
+       Tidak ada percobaan ketiga — gagal berarti gagal dengan jelas. */
     const percobaan = [
         {
             headers: {
@@ -238,10 +222,6 @@ async function mixQueue(listId, videoId) {
                 'Content-Type': 'application/json',
                 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36'
             },
-            url: 'https://www.youtube.com/youtubei/v1/next?key=' + NEXT_KEY
-        },
-        {
-            headers: { 'Content-Type': 'application/json', 'User-Agent': 'Mozilla/5.0' },
             url: 'https://www.youtube.com/youtubei/v1/next?key=' + NEXT_KEY
         }
     ];
