@@ -20,7 +20,7 @@
     "dev": "node index.js",
     "postinstall": "node scripts/fetch-ytdlp.js",
     "start": "node index.js",
-    "test": "node --test test/range.test.js test/audiocache.test.js test/background.test.js"
+    "test": "node --test test/range.test.js test/audiocache.test.js test/background.test.js test/format.test.js"
   },
   "version": "3.1.0"
 }

@@ -420,6 +420,21 @@ router.get('/album/playlist/:playlistId', async function (req, res) {
     }
 });
 
+/* ---- Radio/automix dari satu lagu (pola watch playlist ytmusicapi) ---- */
+router.get('/radio/:videoId', async function (req, res) {
+    const videoId = req.params.videoId;
+    if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+        return res.status(400).json({ error: 'videoId tidak valid' });
+    }
+    try {
+        const pl = await koleksiCached('radio|' + videoId,
+            () => mixQueue('RDAMVM' + videoId, videoId));
+        return res.status(200).json({ ok: true, name: pl.name, tracks: pl.tracks });
+    } catch (err) {
+        return res.status(502).json({ ok: false, error: 'Radio lagu ini belum bisa diambil.' });
+    }
+});
+
 /* ---- Data mentah album (ytmusic) ---- */
 router.get('/album/:albumId', function (req, res) {
     init()

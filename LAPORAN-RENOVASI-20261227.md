@@ -290,3 +290,9 @@ Menunggu gas Bos untuk deploy Railway.
   10,12 dtk), segmen 4-14 cache-audio 206, cache 1 lagu 3.861.386
   byte, replay cache-audio 206 1,14 dtk. Commit background/cache
   445a4d9.
+
+## Tahap 2 tiru referensi + upgrade UI (27 Des 2026 21:06 WIB)
+- Audit: limusic GPL-3.0 native desktop (Rust/libmpv, tanpa backend), Metrolist GPL-3.0 native, NouTube AGPL-3.0 WebView, ytmusicapi MIT metadata/search/radio/lirik. Pola/logika saja, tidak copy kode GPL/AGPL.
+- Diterapkan: resolver browser multi-client VISIONOS->ANDROID_VR->IOS (timeout 4 dtk/client, kegagalan direct diingat per sesi), format audio ringan <=160 kbps (hemat <=96k, m4a bila browser tidak bisa opus) di browser+server+yt-dlp, cache resolve direct 25 mnt, prefetch bertahap detik 20/90, automix radio antrean habis (/api/get/radio), prepare jalur cepat VISIONOS, timer tidur, hero sapaan + polish UI mobile/desktop.
+- Mentok web/native: signature cipher, parameter n, BotGuard, PO token penuh dan resolve IP pengguna penuh adalah mesin native; browser dibatasi CORS dan URL googlevideo terikat IP resolver. Fallback server/cache tetap.
+- Stabilisasi 21:09: health publik cooldown bot-check 45 dtk, cache 5 lagu 30,6 MB, lagu ter-cache 206 1,04 dtk. Kacau di lagu dingin saat cooldown, bukan cache/UI.

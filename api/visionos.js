@@ -5,6 +5,7 @@
    android_vr/mweb terbukti dicap googlevideo hanya 1 MiB pertama.
    Modul ini hanya resolve; proxy Range tetap di stream.js. */
 const crypto = require('crypto');
+const { pilihFormatAudio } = require('./format.js');
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 ' +
     '(KHTML, like Gecko) Version/18.0 Safari/605.1.15';
 
@@ -43,8 +44,9 @@ const cache = new Map();
 const TTL = 45 * 60 * 1000;
 
 let gagalSampai = 0;
-async function infoVisionos(videoId) {
-    const c = cache.get(videoId);
+async function infoVisionos(videoId, opts) {
+    const kunciCache = videoId + '|' + ((opts && opts.m4a) ? 'm4a' : 'webm') + '|' + ((opts && opts.hemat) ? 'hemat' : 'normal');
+    const c = cache.get(kunciCache);
     if (c && Date.now() - c.at < TTL) return c.data;
     // Negative cache: IP server sedang ditolak, jangan tembak berulang
     // tiap segmen (menambah delay + membakar IP).
@@ -96,11 +98,8 @@ async function infoVisionos(videoId) {
         const alasan = (d && d.playabilityStatus && d.playabilityStatus.reason) || status || 'tidak diketahui';
         throw new Error('InnerTube visionos tidak bisa diputar: ' + String(alasan).slice(0, 120));
     }
-    const formats = ((d.streamingData || {}).adaptiveFormats || [])
-        .filter(function (f) { return f && f.url && /^audio\//.test(f.mimeType || ''); })
-        .sort(function (a, b) { return (b.bitrate || 0) - (a.bitrate || 0); });
-    if (!formats.length) throw new Error('InnerTube visionos: format audio langsung tidak ada');
-    const f = formats[0];
+    const f = pilihFormatAudio((d.streamingData || {}).adaptiveFormats || [], opts || {});
+    if (!f) throw new Error('InnerTube visionos: format audio langsung tidak ada');
     const ext = /webm/.test(f.mimeType) ? 'webm' : (/mp4/.test(f.mimeType) ? 'm4a' : 'webm');
     const data = {
         videoId: videoId,
@@ -112,11 +111,11 @@ async function infoVisionos(videoId) {
         url: f.url,
         headers: { 'User-Agent': UA }
     };
-    cache.set(videoId, { at: Date.now(), data: data });
+    cache.set(kunciCache, { at: Date.now(), data: data });
     if (cache.size > 80) cache.delete(cache.keys().next().value);
     return data;
 }
 
-function lupakanVisionos(videoId) { cache.delete(videoId); }
+function lupakanVisionos(videoId) { for (const k of [...cache.keys()]) if (k.startsWith(videoId + '|')) cache.delete(k); }
 
 module.exports = { infoVisionos, lupakanVisionos };

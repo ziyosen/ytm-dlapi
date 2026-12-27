@@ -254,6 +254,38 @@ const title = 'Zeinth Music';
       .pick{background:rgba(255,255,255,.035);margin-bottom:6px}
       .queue{padding:14px 10px}
     }
+
+    /* ===== Upgrade UI 27 Des malam (pola limusic/Metrolist/YTM) ===== */
+    :root{--radius:18px}
+    .hero{margin:6px 0 22px;padding:26px;border-radius:24px;background:linear-gradient(120deg,rgba(255,0,51,.30),rgba(123,47,247,.22) 55%,rgba(255,255,255,.05));border:1px solid rgba(255,255,255,.1);overflow:hidden}
+    .hero h1{font-family:"Roboto Flex",Roboto,sans-serif;font-size:32px;line-height:1.12;margin:0 0 8px;letter-spacing:-.02em}
+    .hero p{color:rgba(255,255,255,.78);margin:0;font-size:15px;line-height:1.55;max-width:560px}
+    .sect-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px}
+    .sect-head span{color:var(--muted);font-size:13px;flex:none}
+    .pick,.track,.q-item{transition:background .15s,transform .15s}
+    .pick:active,.track:active,.q-item:active{transform:scale(.99)}
+    .pick img,.track img,.q-item img{box-shadow:0 8px 22px rgba(0,0,0,.45)}
+    .chip{border:1px solid rgba(255,255,255,.07)}
+    .searchbox{border-radius:999px}
+    .navitem{border-radius:999px}
+    .album h3{font-size:15.5px}
+    .np-controls .pbtn.mainbtn{box-shadow:0 16px 42px rgba(0,0,0,.5)}
+    @media(max-width:860px){
+      .hero{padding:20px;margin-bottom:16px;border-radius:20px}
+      .hero h1{font-size:25px}
+      .hero p{font-size:14px}
+      .main{padding-left:14px;padding-right:14px}
+      .chips{margin:0 -14px;padding-left:14px;padding-right:14px}
+      .pick{min-height:76px}
+      .albums{grid-template-columns:repeat(2,minmax(0,1fr))}
+      .album .art{border-radius:14px}
+      .player{height:70px}
+      .p-info strong{font-size:14.5px}
+      .bottomnav button{font-size:12px}
+      .np-body{padding-left:16px;padding-right:16px}
+      .np img.big{width:min(82vw,360px)}
+      .queue{border-radius:16px}
+    }
     @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
   </style>
 </head>
@@ -356,7 +388,7 @@ const title = 'Zeinth Music';
             <button type="button" class="pbtn" id="NpRepeat" aria-label="Ulangi lagu"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></svg></button>
           </div>
         </div>
-        <div class="queue"><h4>Berikutnya</h4><div id="NpQueue"></div></div>
+        <div class="queue"><h4>Berikutnya</h4><button type="button" class="chip" id="SleepBtn">Timer tidur: mati</button><div id="NpQueue"></div></div>
       </div>
     </div>
   </div>
@@ -395,7 +427,8 @@ const title = 'Zeinth Music';
        Satu lagu aktif per pengguna, satu resolve. Prefetch HANYA satu
        lagu berikutnya setelah lagu aktif benar-benar berbunyi. */
     var queue = [], qIndex = -1, playToken = 0, state = 'idle';
-    var retryUsed = 0, failStreak = 0, prefetchedFor = -1, cooldownUntil = 0, cooldownRetryUsed = false;
+    var retryUsed = 0, failStreak = 0, prefetchedFor = -1, prefetched2For = -1, automixUntuk = '', cooldownUntil = 0, cooldownRetryUsed = false;
+    var cacheDirect = {}; /* videoId -> {url, at} resolve browser, 25 mnt */
     var posisiTerakhir = 0, posisiErrorTerakhir = -1;
     var sumberLangsung = false, fallbackDipakai = false, timerLangsung = null;
     var shuffle = false, repeat = false;
@@ -472,6 +505,20 @@ const title = 'Zeinth Music';
       queue = list.slice(); failStreak = 0; prefetchedFor = -1;
       playAt(Math.min(Math.max(start || 0, 0), queue.length - 1));
     }
+    function hematJaringan() {
+      try { var c = navigator.connection || {}; return !!(c.saveData || /2g/.test(c.effectiveType || '')); }
+      catch (e) { return false; }
+    }
+    function bisaOpus() {
+      try { return !!AudioEl.canPlayType('audio/webm; codecs="opus"'); } catch (e) { return true; }
+    }
+    function urlServer(t, segar) {
+      var q = [];
+      if (!bisaOpus()) q.push('fmt=m4a');
+      if (hematJaringan()) q.push('hemat=1');
+      if (segar) q.push('r=' + Date.now());
+      return '/api/stream/song/' + encodeURIComponent(t.videoId) + (q.length ? '?' + q.join('&') : '');
+    }
     function pasangSrc(url, posisi) {
       AudioEl.src = url;
       AudioEl.load();
@@ -488,11 +535,11 @@ const title = 'Zeinth Music';
       sumberLangsung = false; fallbackDipakai = true;
       if (timerLangsung) { clearTimeout(timerLangsung); timerLangsung = null; }
       setStatus('Jalur langsung ditolak — pindah ke server, lagu yang sama…');
-      pasangSrc('/api/stream/song/' + encodeURIComponent(t.videoId) + '?r=' + Date.now(), posisi || 0);
+      pasangSrc(urlServer(t, true), posisi || 0);
     }
     function playAt(i) {
       if (i < 0 || i >= queue.length) return;
-      playToken++; qIndex = i; retryUsed = 0; cooldownRetryUsed = false; prefetchedFor = -1; posisiTerakhir = 0; posisiErrorTerakhir = -1;
+      playToken++; qIndex = i; retryUsed = 0; cooldownRetryUsed = false; prefetchedFor = -1; prefetched2For = -1; posisiTerakhir = 0; posisiErrorTerakhir = -1;
       sumberLangsung = false; fallbackDipakai = false;
       state = 'resolving';
       var token = playToken;
@@ -509,8 +556,9 @@ const title = 'Zeinth Music';
         if (location.search.indexOf('direct=0') >= 0) localStorage.removeItem('zeinth-direct');
         ujiLangsung = localStorage.getItem('zeinth-direct') === '1';
       } catch (e) {}
+      try { if (sessionStorage.getItem('zeinth-direct-gagal') === '1') ujiLangsung = false; } catch (e) {}
       if (!ujiLangsung) {
-        pasangSrc('/api/stream/song/' + encodeURIComponent(t.videoId), 0);
+        pasangSrc(urlServer(t, false), 0);
         return;
       }
       setStatus('Menyiapkan lagu (resolve di browsermu)…');
@@ -530,6 +578,7 @@ const title = 'Zeinth Music';
         }, 12000);
         pasangSrc(url, 0);
       }).catch(function () {
+      try { sessionStorage.setItem('zeinth-direct-gagal', '1'); } catch (e) {}
       if (token !== playToken) return;
       fetch('/api/stream/direct/' + encodeURIComponent(t.videoId))
         .then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
@@ -553,43 +602,70 @@ const title = 'Zeinth Music';
         .catch(function () { fallbackServer(t, token, 0); });
       });
     }
-    function resolveBrowser(videoId) {
+    /* Resolver browser tahap 2 (pola limusic/Metrolist, kode sendiri):
+       urutan client VISIONOS -> ANDROID_VR -> IOS, format ringan
+       <=160k (hemat <=96k), m4a bila browser tidak bisa opus.
+       Signature cipher/n/BotGuard/PO token penuh adalah mesin native
+       mereka; di web CORS bisa menolak semua client -> fallback
+       server/cache otomatis. Cookie tidak pernah dipakai di sini. */
+    var CLIENT_BROWSER = [
+      { nama: 'VISIONOS', client: { clientName: 'VISIONOS', clientVersion: '0.1', osName: 'visionOS',
+        osVersion: '1.3.21O771', deviceMake: 'Apple', deviceModel: 'RealityDevice14,1', hl: 'id', gl: 'ID' } },
+      { nama: 'ANDROID_VR', client: { clientName: 'ANDROID_VR', clientVersion: '1.62.27', osName: 'Android',
+        osVersion: '12L', deviceMake: 'Oculus', deviceModel: 'Quest 3', hl: 'id', gl: 'ID' } },
+      { nama: 'IOS', client: { clientName: 'IOS', clientVersion: '20.03.02', osName: 'iOS',
+        osVersion: '18.2.1.22C161', deviceMake: 'Apple', deviceModel: 'iPhone16,2', hl: 'id', gl: 'ID' } }
+    ];
+    function pilihFormatBrowser(formats) {
+      var target = hematJaringan() ? 96000 : 160000;
+      var m4a = !bisaOpus();
+      var audio = (formats || []).filter(function (f) { return f && f.url && /^audio\//.test(f.mimeType || ''); });
+      if (!audio.length) return null;
+      function skor(f) {
+        var cocok = m4a ? /audio\/mp4/.test(f.mimeType || '') : /audio\/webm/.test(f.mimeType || '');
+        var br = f.bitrate || f.averageBitrate || 0;
+        var jarak = br <= target ? (target - br) : (br - target) * 4;
+        return (cocok ? 0 : 10000000) + jarak;
+      }
+      return audio.slice().sort(function (a, b) { return skor(a) - skor(b); })[0];
+    }
+    function resolveBrowserSatu(videoId, c) {
       var body = {
-        context: { client: { clientName: 'VISIONOS', clientVersion: '0.1', osName: 'visionOS',
-          osVersion: '1.3.21O771', deviceMake: 'Apple', deviceModel: 'RealityDevice14,1', hl: 'id', gl: 'ID' } },
-        videoId: videoId,
+        context: { client: c.client }, videoId: videoId,
         playbackContext: { contentPlaybackContext: { html5Preference: 'HTML5_PREF_WANTS' } },
         racyCheckOk: true, contentCheckOk: true
       };
       var ctrl = ('AbortController' in window) ? new AbortController() : null;
-      var timer = ctrl ? setTimeout(function(){ ctrl.abort(); }, 10000) : null;
+      var timer = ctrl ? setTimeout(function(){ ctrl.abort(); }, 4000) : null;
       return fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body), signal: ctrl ? ctrl.signal : undefined, credentials: 'omit'
       }).then(function (r) {
         if (timer) clearTimeout(timer);
-        if (!r.ok) throw new Error('innertube ' + r.status);
+        if (!r.ok) throw new Error('innertube ' + c.nama + ' ' + r.status);
         return r.json();
       }).then(function (d) {
-        if (!d || !d.playabilityStatus || d.playabilityStatus.status !== 'OK') throw new Error('tidak bisa diputar');
-        var formats = ((d.streamingData || {}).adaptiveFormats || [])
-          .filter(function (f) { return f && f.url && /^audio\//.test(f.mimeType || ''); })
-          .sort(function (a, b) { return (b.bitrate || 0) - (a.bitrate || 0); });
-        if (!formats.length) throw new Error('format audio langsung tidak ada');
-        return formats[0].url;
+        if (!d || !d.playabilityStatus || d.playabilityStatus.status !== 'OK') throw new Error('tidak bisa diputar ' + c.nama);
+        var f = pilihFormatBrowser((d.streamingData || {}).adaptiveFormats || []);
+        if (!f) throw new Error('format audio langsung tidak ada ' + c.nama);
+        return f.url;
       });
     }
-    function prefetchNext() {
-      var i = qIndex + 1;
-      if (i >= queue.length || prefetchedFor === qIndex) return;
-      /* Jangan resolve lagu berikutnya tepat saat lagu ini mulai:
-         burst resolve beruntun (klik Mix -> lagu 1 -> prefetch lagu 2)
-         memicu bot-check IP server. Tunggu lagu berjalan 25 detik;
-         resolve berikutnya tetap selesai jauh sebelum lagu habis. */
-      if (AudioEl.currentTime < 25) return;
-      if (Date.now() < cooldownUntil) return;
-      prefetchedFor = qIndex;
-      fetch('/api/stream/prepare/' + encodeURIComponent(queue[i].videoId))
+    function resolveBrowser(videoId) {
+      var c = cacheDirect[videoId];
+      if (c && Date.now() - c.at < 25 * 60 * 1000) return Promise.resolve(c.url);
+      var rantai = Promise.reject(new Error('mulai'));
+      CLIENT_BROWSER.forEach(function (cl) {
+        rantai = rantai.catch(function () { return resolveBrowserSatu(videoId, cl); });
+      });
+      return rantai.then(function (url) {
+        cacheDirect[videoId] = { url: url, at: Date.now() };
+        return url;
+      });
+    }
+    function siapkanLagu(t) {
+      if (!t) return;
+      fetch('/api/stream/prepare/' + encodeURIComponent(t.videoId))
         .then(function (r) {
           if (r.status === 429) {
             return r.json().then(function (d) {
@@ -597,6 +673,45 @@ const title = 'Zeinth Music';
             }).catch(function(){ cooldownUntil = Date.now() + 90000; });
           }
         }).catch(function(){});
+      /* Mode direct: resolve lagu berikutnya di browser sekalian
+         (IP pengguna), disimpan cacheDirect 25 menit. */
+      try {
+        if (localStorage.getItem('zeinth-direct') === '1') resolveBrowser(t.videoId).catch(function(){});
+      } catch (e) {}
+    }
+    function automix() {
+      /* Antrean habis -> radio dari lagu terakhir (pola watch
+         playlist ytmusicapi / automix Metrolist). Sekali per ekor. */
+      var terakhir = queue[queue.length - 1];
+      if (!terakhir || automixUntuk === terakhir.videoId) return Promise.resolve(false);
+      automixUntuk = terakhir.videoId;
+      return fetch('/api/get/radio/' + encodeURIComponent(terakhir.videoId))
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (!d || !d.tracks || !d.tracks.length) return false;
+          var ada = {};
+          queue.forEach(function (t) { ada[t.videoId] = 1; });
+          var baru = d.tracks.filter(function (t) { return t.videoId && !ada[t.videoId]; });
+          if (!baru.length) return false;
+          queue = queue.concat(baru.slice(0, 20));
+          renderQueue();
+          setStatus('Automix: ' + baru.length + ' lagu radio ditambahkan ke antrean.');
+          return true;
+        }).catch(function () { return false; });
+    }
+    function prefetchNext() {
+      if (Date.now() < cooldownUntil) return;
+      /* Tahap 1 di detik 20: lagu berikutnya. Tahap 2 di detik 60:
+         lagu sesudahnya. Bertahap supaya tidak burst resolve. */
+      if (AudioEl.currentTime >= 20 && prefetchedFor !== qIndex && queue[qIndex + 1]) {
+        prefetchedFor = qIndex;
+        siapkanLagu(queue[qIndex + 1]);
+      }
+      if (AudioEl.currentTime >= 90 && prefetched2For !== qIndex && queue[qIndex + 2]) {
+        prefetched2For = qIndex;
+        siapkanLagu(queue[qIndex + 2]);
+      }
+      if (qIndex >= queue.length - 1 && AudioEl.currentTime >= 45) automix();
     }
     function nextTrack() {
       if (repeat && qIndex >= 0) { playAt(qIndex); return; }
@@ -605,7 +720,13 @@ const title = 'Zeinth Music';
         playAt(i); return;
       }
       if (qIndex + 1 < queue.length) playAt(qIndex + 1);
-      else { state = 'idle'; setStatus('Sudah lagu terakhir di daftar ini.'); }
+      else {
+        setStatus('Menyiapkan automix radio…');
+        automix().then(function (ok) {
+          if (ok && qIndex + 1 < queue.length) playAt(qIndex + 1);
+          else { state = 'idle'; setStatus('Sudah lagu terakhir di daftar ini.'); }
+        });
+      }
     }
     function prevTrack(){
       if (AudioEl.currentTime > 4) { AudioEl.currentTime = 0; return; }
@@ -644,7 +765,7 @@ const title = 'Zeinth Music';
       function putarUlang() {
         if (token !== playToken || idx !== qIndex) return;
         sumberLangsung = false;
-        AudioEl.src = '/api/stream/song/' + encodeURIComponent(t.videoId) + '?r=' + Date.now();
+        AudioEl.src = urlServer(t, true);
         AudioEl.load();
         if (posisi > 3) {
           AudioEl.addEventListener('loadedmetadata', function sekali() {
@@ -744,7 +865,9 @@ const title = 'Zeinth Music';
     }
     function renderHome() {
       setStatus('');
-      var html = '';
+      var jam = new Date().getHours();
+      var sapa = jam < 11 ? 'Selamat pagi' : (jam < 15 ? 'Selamat siang' : (jam < 19 ? 'Selamat sore' : 'Selamat malam'));
+      var html = '<div class="hero"><h1>' + sapa + ', Bos</h1><p>Dengarkan lagu favorit, radio automix lanjut sendiri, dan putaran berikutnya disiapkan dari cache biar tidak macet.</p></div>';
       if (riwayat.length) {
         html += '<h2 class="sect">Dengarkan lagi</h2><div class="picks">' +
           riwayat.slice(0, 9).map(function (t, i) { return pickRow(t, i, 'riwayat'); }).join('') + '</div>';
@@ -942,6 +1065,16 @@ const title = 'Zeinth Music';
     $('#PlayerCover').addEventListener('click', function(){ $('#NowPlaying').hidden = false; });
     $('#PlayerInfo').addEventListener('click', function(){ $('#NowPlaying').hidden = false; });
     $('#NpClose').addEventListener('click', function(){ $('#NowPlaying').hidden = true; });
+    var sleepMenit = 0, sleepTimer = null;
+    $('#SleepBtn').addEventListener('click', function () {
+      var pilihan = [0, 15, 30, 45, 60];
+      sleepMenit = pilihan[(pilihan.indexOf(sleepMenit) + 1) % pilihan.length];
+      if (sleepTimer) { clearTimeout(sleepTimer); sleepTimer = null; }
+      this.textContent = 'Timer tidur: ' + (sleepMenit ? sleepMenit + ' menit' : 'mati');
+      if (sleepMenit) {
+        sleepTimer = setTimeout(function () { AudioEl.pause(); setStatus('Timer tidur: pemutaran dijeda.'); }, sleepMenit * 60000);
+      }
+    });
     document.addEventListener('keydown', function (e) {
       if (/INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
       if (e.code === 'Space') { e.preventDefault(); togglePlay(); }

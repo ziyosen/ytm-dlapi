@@ -73,7 +73,7 @@ router.get('/song/:videoId', async function (req, res) {
         let info = null;
         let sumberResolve = 'visionos';
         try {
-            info = await infoVisionos(videoId);
+            info = await infoVisionos(videoId, { m4a: req.query.fmt === 'm4a', hemat: req.query.hemat === '1' });
             console.log('resolve ok', videoId, 'client=visionos-innertube');
         } catch (e) {
             console.warn('resolve gagal', videoId, 'client=visionos-innertube',
@@ -103,7 +103,7 @@ router.get('/song/:videoId', async function (req, res) {
                 let infoBaru;
                 if (sumberResolve === 'visionos') {
                     lupakanVisionos(videoId);
-                    infoBaru = await infoVisionos(videoId);
+                    infoBaru = await infoVisionos(videoId, { m4a: req.query.fmt === 'm4a', hemat: req.query.hemat === '1' });
                 } else {
                     lupakan(videoId, '');
                     infoBaru = await infoLagu(videoId, true, '');
@@ -216,7 +216,9 @@ router.get('/prepare/:videoId', async function (req, res) {
         return res.status(200).json({ ok: true, videoId: videoId, cached: true });
     }
     try {
-        const info = await infoLagu(videoId, false, '');
+        let info;
+        try { info = await infoVisionos(videoId, {}); }
+        catch (e) { info = await infoLagu(videoId, false, ''); }
         res.status(200).json({ ok: true, videoId: videoId, title: info.title });
     } catch (err) {
         if (err && (err.code === 'BOT_CHECK_COOLDOWN' || err.code === 'QUEUE_FULL')) {

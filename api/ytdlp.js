@@ -289,7 +289,7 @@ async function infoLaguInti(videoId, paksa, client) {
             ? ['--extractor-args', 'youtube:player_client=' + clientCoba + ';fetch_pot=always']
             : [];
         return jalankan(
-            ['-J', '-f', process.env.YTDLP_FORMAT || 'bestaudio[protocol=https]/best[protocol=https]'].concat(argsDasar(pakaiCookie), tambahan, [
+            ['-J', '-f', process.env.YTDLP_FORMAT || 'bestaudio[abr<=160][protocol=https]/bestaudio[protocol=https]/best[protocol=https]'].concat(argsDasar(pakaiCookie), tambahan, [
                 'https://www.youtube.com/watch?v=' + videoId
             ])
         );
@@ -419,7 +419,7 @@ function unduhAudio(videoId, basisPath) {
 async function unduhAudioInti(videoId, basisPath) {
     if (Date.now() < cooldownSampai) throw errorCooldown();
     const clientUtama = process.env.YTDLP_PLAYER_CLIENTS || 'mweb,web_music';
-    const formatUtama = process.env.YTDLP_FORMAT || 'bestaudio[protocol=https]/best[protocol=https]';
+    const formatUtama = process.env.YTDLP_FORMAT || 'bestaudio[abr<=160][protocol=https]/bestaudio[protocol=https]/best[protocol=https]';
     /* Varian terukur, berhenti di yang pertama berhasil. Referensi
        PO Token Guide yt-dlp (dicek 27 Des 2026): client paksa lama bisa
        usang; default yt-dlp kini tv_samsung/visionos/web (dengan cookie
@@ -432,12 +432,12 @@ async function unduhAudioInti(videoId, basisPath) {
        yang menang tanpa cookie client default. Cookie jadi cadangan
        terakhir saja (mengurangi risiko akun + delay dingin). */
     const varian = [
-        { pakaiCookie: false, client: '', format: 'bestaudio[protocol=https]/best[protocol=https]' },
+        { pakaiCookie: false, client: '', format: 'bestaudio[abr<=160][protocol=https]/bestaudio[protocol=https]/best[protocol=https]' },
         { pakaiCookie: false, client: clientUtama, format: formatUtama }
     ];
     if (cookiesFile()) {
         varian.push(
-            { pakaiCookie: true, client: '', format: 'bestaudio[protocol=https]/best[protocol=https]' },
+            { pakaiCookie: true, client: '', format: 'bestaudio[abr<=160][protocol=https]/bestaudio[protocol=https]/best[protocol=https]' },
             { pakaiCookie: true, client: 'web_safari', format: 'bestaudio[protocol*=m3u8]/best[protocol*=m3u8]' }
         );
     }
