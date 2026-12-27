@@ -32,7 +32,7 @@ async function hangatkanSekali() {
 
 function mulaiPenghangat() {
     if (process.env.CACHE_WARMER === '0') return null;
-    const awal = setTimeout(hangatkanSekali, 90 * 1000);
+    const awal = setTimeout(hangatkanSekali, 10 * 60 * 1000);
     const berkala = setInterval(hangatkanSekali, 20 * 60 * 1000);
     if (awal.unref) awal.unref();
     if (berkala.unref) berkala.unref();

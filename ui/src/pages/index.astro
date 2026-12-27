@@ -392,6 +392,27 @@ const title = 'Zeinth Music';
       .np-controls .pbtn svg{width:27px;height:27px}
       .np-controls .pbtn.mainbtn{width:64px;height:64px}
     }
+    /* Kerapian YouTube Music acuan utama; CodePen hanya aksen pastel/kaca. */
+    .np-disc{width:min(430px,100%)}
+    .np img.big{border-radius:24px;border-width:0;animation:none!important}
+    .np-disc::after{display:none}
+    .visualizer{height:22px;margin:14px auto 0;opacity:.75}
+    .np h2{text-align:left;font-size:25px;font-weight:700;letter-spacing:-.02em}
+    .np .artist{text-align:left;font-size:15px;margin-bottom:18px}
+    .queue{box-shadow:none}
+    @media(max-width:860px){
+      .np-body{padding-top:10px}
+      .np-disc{width:min(84vw,330px)}
+      .np img.big{border-radius:20px}
+      .np h2{font-size:21px;margin:18px 2px 4px}
+      .np .artist{font-size:14.5px;margin:0 2px 16px}
+      .np-seek{margin:0 2px}
+      .queue{margin-top:20px;border-radius:20px}
+      .q-item{min-height:60px}
+      .hero{min-height:0;padding:22px 20px}
+      .hero-art img{width:min(46vw,180px);border-radius:24px;animation:none!important}
+      .pick{min-height:72px}
+    }
     @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
   </style>
 </head>

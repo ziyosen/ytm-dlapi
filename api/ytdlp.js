@@ -410,6 +410,7 @@ function infoLagu(videoId, paksa, client, segarkanBilaTua) {
            (umur > 30 mnt dari TTL 45 mnt) supaya klik pengguna tidak
            menanggung resolve dingin. Gagal refresh -> cache lama tetap
            dipakai selama belum kedaluwarsa. */
+        if (segarkanBilaTua && !c) return Promise.reject(Object.assign(new Error('Penghangat tidak resolve lagu dingin'), {code:'WARMER_SKIP'}));
         if (segarkanBilaTua && c && Date.now() - c.at > 30 * 60 * 1000 && sisaCooldown() === 0) {
             return resolveSekali(videoId, true, '', 'rendah').catch(function () { return c.data; });
         }
