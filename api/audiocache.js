@@ -98,7 +98,16 @@ async function prosesAntreIsi() {
     mengisi = true;
     while (antreIsi.length) {
         const info = antreIsi.shift();
-        try { await isiSatu(info); } catch (e) { console.warn('cache audio gagal isi', info.videoId, String(e && e.message || e).slice(0, 120)); }
+        // Jeda dulu: fetch isi paralel dengan stream yang sedang diputar
+        // kena 403 googlevideo (terbukti di log Railway 27 Des 2026).
+        await new Promise((r) => setTimeout(r, 12000));
+        try { await isiSatu(info); } catch (e) {
+            console.warn('cache audio gagal isi', info.videoId, String(e && e.message || e).slice(0, 120));
+            await new Promise((r) => setTimeout(r, 20000));
+            try { await isiSatu(info); } catch (e2) {
+                console.warn('cache audio gagal isi ulang', info.videoId, String(e2 && e2.message || e2).slice(0, 120));
+            }
+        }
         sedangIsi.delete(info.videoId);
     }
     mengisi = false;
