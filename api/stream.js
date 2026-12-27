@@ -17,7 +17,7 @@
 const express = require('express');
 const fs = require('fs');
 const { Readable, Transform } = require('stream');
-const { infoLagu, lupakan } = require('./ytdlp.js');
+const { infoLagu, lupakan, unduhAudio } = require('./ytdlp.js');
 const { infoVisionos, lupakanVisionos } = require('./visionos.js');
 const { parseRange } = require('./range.js');
 const audioCache = require('./audiocache.js');
@@ -30,6 +30,7 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
    hanya untuk range terbatas / 1 MiB pertama (temuan limusic).
    256 KB per response, browser meminta berikutnya otomatis. */
 const UKURAN_SEG = 256 * 1024;
+const gagalUnduh = new Map();
 
 function balasErrorResolve(res, err) {
     if (err && (err.code === 'BOT_CHECK_COOLDOWN' || err.code === 'QUEUE_FULL')) {
@@ -115,6 +116,22 @@ router.get('/song/:videoId', async function (req, res) {
             }
         }
         if (!upstream.ok && upstream.status !== 206) {
+            /* Segmen sesudah 1 MiB pertama ditolak (URL client terbatas):
+               unduh utuh SEKALI ke cache lalu layani lokal. Dedupe di
+               audiocache.pastikan; kegagalan ditahan 5 menit per lagu
+               supaya permintaan segmen berikutnya tidak mengulang unduh. */
+            if (mulai > 0 && Date.now() >= (gagalUnduh.get(videoId) || 0)) {
+                try {
+                    const entri = await audioCache.pastikan(videoId, unduhAudio);
+                    console.log('fallback unduh-utuh ok', videoId, 'byte=' + entri.size);
+                    return layaniCache(req, res, entri);
+                } catch (e) {
+                    gagalUnduh.set(videoId, Date.now() + 5 * 60 * 1000);
+                    console.warn('fallback unduh-utuh gagal', videoId,
+                        String(e && e.message || e).slice(0, 140));
+                    if (e && e.code === 'BOT_CHECK_COOLDOWN') throw e;
+                }
+            }
             return res.status(502).json({ error: 'Server audio YouTube menolak (HTTP ' + upstream.status + ')' });
         }
         let total = totalUkuran;

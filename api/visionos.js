@@ -42,9 +42,13 @@ function authCookie() {
 const cache = new Map();
 const TTL = 45 * 60 * 1000;
 
+let gagalSampai = 0;
 async function infoVisionos(videoId) {
     const c = cache.get(videoId);
     if (c && Date.now() - c.at < TTL) return c.data;
+    // Negative cache: IP server sedang ditolak, jangan tembak berulang
+    // tiap segmen (menambah delay + membakar IP).
+    if (Date.now() < gagalSampai) throw new Error('InnerTube visionos sedang ditolak (negative cache)');
     const body = {
         context: {
             client: {
@@ -88,6 +92,7 @@ async function infoVisionos(videoId) {
     const d = await resp.json();
     const status = d && d.playabilityStatus && d.playabilityStatus.status;
     if (status !== 'OK') {
+        gagalSampai = Date.now() + 10 * 60 * 1000;
         const alasan = (d && d.playabilityStatus && d.playabilityStatus.reason) || status || 'tidak diketahui';
         throw new Error('InnerTube visionos tidak bisa diputar: ' + String(alasan).slice(0, 120));
     }

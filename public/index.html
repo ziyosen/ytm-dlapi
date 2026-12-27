@@ -37,7 +37,8 @@
        Satu lagu aktif per pengguna, satu resolve. Prefetch HANYA satu
        lagu berikutnya setelah lagu aktif benar-benar berbunyi. */
     var queue = [], qIndex = -1, playToken = 0, state = 'idle';
-    var retryUsed = false, failStreak = 0, prefetchedFor = -1, cooldownUntil = 0, cooldownRetryUsed = false;
+    var retryUsed = 0, failStreak = 0, prefetchedFor = -1, cooldownUntil = 0, cooldownRetryUsed = false;
+    var posisiTerakhir = 0, posisiErrorTerakhir = -1;
     var shuffle = false, repeat = false;
     var albumResults = [], albumTracks = {}, songResults = [], homeSongs = [], method = 'Song';
     var riwayat = [];
@@ -54,7 +55,7 @@
     }
     function playAt(i) {
       if (i < 0 || i >= queue.length) return;
-      playToken++; qIndex = i; retryUsed = false; cooldownRetryUsed = false; prefetchedFor = -1;
+      playToken++; qIndex = i; retryUsed = 0; cooldownRetryUsed = false; prefetchedFor = -1; posisiTerakhir = 0; posisiErrorTerakhir = -1;
       state = 'resolving';
       var t = queue[i];
       AudioEl.src = '/api/stream/song/' + encodeURIComponent(t.videoId);
@@ -106,57 +107,67 @@
       state = 'playing'; failStreak = 0; setStatus('');
       prefetchNext();
     });
-    AudioEl.addEventListener('ended', nextTrack);
-    AudioEl.addEventListener('error', function () {
+    AudioEl.addEventListener('ended', function () {
+      /* Ended palsu: aliran terpotong di tengah (segmen 502) kadang
+         dilaporkan browser sebagai ended padahal lagu belum habis.
+         Itu BUKAN selesai — retry lagu yang sama, jangan skip. */
+      var d = AudioEl.duration || 0;
+      if (d && d - posisiTerakhir > 3) { tanganiError(); return; }
+      nextTrack();
+    });
+    function tanganiError() {
       if (!AudioEl.src || qIndex < 0) return;
       var token = playToken, idx = qIndex, t = queue[idx];
+      var posisi = Math.max(0, posisiTerakhir - 1);
+      /* Maju jauh dari titik error sebelumnya = lagu sempat sehat,
+         jatah retry diisi ulang. */
+      if (posisiTerakhir > posisiErrorTerakhir + 10) retryUsed = 0;
+      posisiErrorTerakhir = posisiTerakhir;
       function putarUlang() {
         if (token !== playToken || idx !== qIndex) return;
         AudioEl.src = '/api/stream/song/' + encodeURIComponent(t.videoId) + '?r=' + Date.now();
         AudioEl.load();
+        if (posisi > 3) {
+          AudioEl.addEventListener('loadedmetadata', function sekali() {
+            AudioEl.removeEventListener('loadedmetadata', sekali);
+            try { AudioEl.currentTime = posisi; } catch (e) {}
+          });
+        }
         var p = AudioEl.play(); if (p && p.catch) p.catch(function(){});
       }
-      if (!retryUsed) {
-        retryUsed = true;
-        setStatus('Koneksi lagu terputus — memeriksa server…');
-        /* Elemen audio tidak memberi tahu status HTTP. Tanya prepare:
-           kalau server sedang cooldown bot-check (429), JANGAN retry
-           2,5 detik lalu skip beruntun sampai "Berhenti" — tunggu
-           cooldown habis, lalu putar lagu yang sama sekali lagi. */
-        fetch('/api/stream/prepare/' + encodeURIComponent(t.videoId))
-          .then(function (r) {
-            if (r.status === 429) {
-              return r.json().then(function (d) {
-                var tunggu = Math.max(5, (d.retryAfterSec || 90) + 2);
-                cooldownUntil = Date.now() + tunggu * 1000;
-                if (cooldownRetryUsed) throw new Error('cooldown');
-                cooldownRetryUsed = true;
-                setStatus('YouTube sedang membatasi akses server. Menunggu ' + tunggu + ' detik, lagu ini diputar lagi otomatis…');
-                setTimeout(putarUlang, tunggu * 1000);
-              });
-            }
-            setTimeout(putarUlang, 1500);
-          })
-          .catch(function () {
-            if (cooldownRetryUsed) return;
-            setTimeout(putarUlang, 2500);
-          });
-        return;
-      }
-      failStreak++;
-      if (failStreak >= 2 || idx + 1 >= queue.length) {
+      if (retryUsed >= 3) {
+        /* Berhenti jelas di lagu ini. TIDAK lompat ke lagu berikutnya
+           sendiri — Bos yang memutuskan lanjut/manual next. */
         state = 'failed';
-        setStatus('<b>Berhenti.</b> YouTube mungkin sedang membatasi akses server. Tunggu sebentar lalu coba lagi.');
+        setStatus('<b>Berhenti di lagu ini.</b> Server audio menolak beberapa kali. Tunggu sebentar lalu tekan putar lagi, atau pilih lagu lain.');
         return;
       }
-      setStatus('Lagu ini gagal diputar — lanjut ke lagu berikutnya…');
-      setTimeout(function(){ if (token === playToken) nextTrack(); }, 1000);
-    });
+      retryUsed++;
+      var jeda = [2, 5, 10][retryUsed - 1] || 10;
+      setStatus('Koneksi lagu terputus — mencoba lagi lagu yang sama (' + retryUsed + '/3)…');
+      fetch('/api/stream/prepare/' + encodeURIComponent(t.videoId))
+        .then(function (r) {
+          if (r.status === 429) {
+            return r.json().then(function (d) {
+              var tunggu = Math.max(5, (d.retryAfterSec || 90) + 2);
+              cooldownUntil = Date.now() + tunggu * 1000;
+              if (cooldownRetryUsed) { retryUsed = 3; tanganiError(); return; }
+              cooldownRetryUsed = true;
+              setStatus('YouTube sedang membatasi akses server. Menunggu ' + tunggu + ' detik, lagu ini diputar lagi otomatis…');
+              setTimeout(putarUlang, tunggu * 1000);
+            });
+          }
+          setTimeout(putarUlang, jeda * 1000);
+        })
+        .catch(function () { setTimeout(putarUlang, jeda * 1000); });
+    }
+    AudioEl.addEventListener('error', tanganiError);
     AudioEl.addEventListener('waiting', function(){ if (AudioEl.duration) setStatus('Buffering…'); });
     AudioEl.addEventListener('play', function(){ $('#PlayBtn').innerHTML = ICON_PAUSE; $('#NpPlay').innerHTML = ICON_PAUSE; });
     AudioEl.addEventListener('pause', function(){ $('#PlayBtn').innerHTML = ICON_PLAY; $('#NpPlay').innerHTML = ICON_PLAY; });
     AudioEl.addEventListener('loadedmetadata', function(){ $('#NpDur').textContent = fmt(AudioEl.duration); });
     AudioEl.addEventListener('timeupdate', function(){
+      if (AudioEl.currentTime > posisiTerakhir) posisiTerakhir = AudioEl.currentTime;
       prefetchNext();
       var d = AudioEl.duration || 0; if (!d) return;
       var pct = (AudioEl.currentTime / d) * 100;
