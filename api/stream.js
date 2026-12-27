@@ -83,7 +83,7 @@ router.get('/song/:videoId', async function (req, res) {
 
         res.status(206);
         const TIPE = { m4a: 'audio/mp4', mp4: 'audio/mp4', webm: 'audio/webm', opus: 'audio/ogg', ogg: 'audio/ogg', mp3: 'audio/mpeg' };
-        res.setHeader('Content-Type', upstream.headers.get('content-type') || TIPE[info.ext] || 'audio/mp4');
+        res.setHeader('Content-Type', TIPE[info.ext] || upstream.headers.get('content-type') || 'audio/mp4');
         res.setHeader('Accept-Ranges', 'bytes');
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('X-Sumber', 'stream');
