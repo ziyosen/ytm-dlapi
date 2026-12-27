@@ -32,13 +32,37 @@ function artistName(x) {
     return String(x);
 }
 
+/* Cache hasil pencarian bersama (10 menit) + dedupe inflight:
+   kata kunci populer tidak menembak YouTube berulang saat ramai. */
+const cacheCari = new Map();
+const TTL_CARI = 10 * 60 * 1000;
+function cariCached(kunci, fn) {
+    const c = cacheCari.get(kunci);
+    if (c && Date.now() - c.at < TTL_CARI) return Promise.resolve(c.data);
+    if (c && c.promise) return c.promise;
+    const promise = fn().then(function (data) {
+        cacheCari.set(kunci, { at: Date.now(), data });
+        if (cacheCari.size > 200) cacheCari.delete(cacheCari.keys().next().value);
+        return data;
+    }).catch(function (e) { cacheCari.delete(kunci); throw e; });
+    cacheCari.set(kunci, { at: 0, promise });
+    return promise;
+}
+function qValid(req, res) {
+    const q = String(req.query.q || '').trim();
+    if (!q || q.length > 120) { res.status(400).json({ error: 'Kata kunci tidak valid' }); return null; }
+    return q;
+}
+
 /* ------------------------------- Album ---------------------------------- */
 router.get('/album/search', function (req, res) {
-    const q = req.query.q || '';
-    init()
-        .then(function () { return ytmusic.searchAlbums(q); })
+    const q = qValid(req, res); if (!q) return;
+    cariCached('album|' + q.toLowerCase(), function () {
+        return init().then(function () { return ytmusic.searchAlbums(q); });
+    })
         .then(function (list) {
-            res.status(200).json((list || []).map(function (a) {
+            res.setHeader('Cache-Control', 'public, max-age=60');
+            res.status(200).json((list || []).slice(0, 30).map(function (a) {
                 return {
                     albumId: a.albumId || '',
                     playlistId: a.playlistId || '',
@@ -50,17 +74,19 @@ router.get('/album/search', function (req, res) {
             }));
         })
         .catch(function (err) {
-            res.status(502).json({ error: 'Pencarian album gagal: ' + (err.message || err) });
+            res.status(502).json({ error: 'Pencarian album gagal. Coba lagi sebentar.' });
         });
 });
 
 /* -------------------------------- Lagu ---------------------------------- */
 router.get('/song/search', function (req, res) {
-    const q = req.query.q || '';
-    init()
-        .then(function () { return ytmusic.searchSongs(q); })
+    const q = qValid(req, res); if (!q) return;
+    cariCached('song|' + q.toLowerCase(), function () {
+        return init().then(function () { return ytmusic.searchSongs(q); });
+    })
         .then(function (list) {
-            res.status(200).json((list || []).map(function (s) {
+            res.setHeader('Cache-Control', 'public, max-age=60');
+            res.status(200).json((list || []).slice(0, 30).map(function (s) {
                 return {
                     videoId: s.videoId || '',
                     title: s.name || '',
@@ -71,7 +97,7 @@ router.get('/song/search', function (req, res) {
             }));
         })
         .catch(function (err) {
-            res.status(502).json({ error: 'Pencarian lagu gagal: ' + (err.message || err) });
+            res.status(502).json({ error: 'Pencarian lagu gagal. Coba lagi sebentar.' });
         });
 });
 

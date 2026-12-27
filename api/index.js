@@ -10,6 +10,17 @@ const path = require('path');
 const express = require('express');
 
 const app = express();
+app.disable('x-powered-by');
+// Di belakang Railway/Cloudflare set TRUST_PROXY=1 supaya req.ip asli.
+// Default mati: X-Forwarded-For dari publik tidak dipercaya (anti spoof rate-limit).
+if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
+app.use(function (req, res, next) {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+});
 
 const search = require('./search.js');
 const get = require('./get.js');
@@ -23,38 +34,44 @@ const stream = require('./stream.js');
 //   - server lokal (node index.js) juga menyajikannya lewat express.static
 const FRONTEND = path.join(__dirname, '..', 'public');
 
-/* ------------------------------ CORS (API publik) ------------------------ */
-// API ini dipakai juga oleh web lain (mis. domain play-music.js.org diarahkan
-// ke sini, atau developer lain manggil API-nya). Header CORS dibuka agar
-// request lintas domain dari browser tidak diblok.
+/* ------------------------------ CORS ------------------------------ */
+// Default: hanya same-origin (UI kita sendiri). Domain lain yang boleh
+// memakai API didaftarkan lewat CORS_ORIGINS (pisah koma), mis.
+// CORS_ORIGINS=https://musik.example.com
+const CORS_ORIGINS = (process.env.CORS_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean);
 app.use(function (req, res, next) {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Range');
-    res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length');
-    // Preflight
-    if (req.method === 'OPTIONS') {
-        res.status(204).end();
-        return;
+    const origin = req.headers.origin || '';
+    if (origin && CORS_ORIGINS.includes(origin)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Range');
+        res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Accept-Ranges, Content-Length');
     }
+    if (req.method === 'OPTIONS') { res.status(204).end(); return; }
     next();
 });
 
 /* --------------------- Rate limit ringan (anti-serobot) ------------------ */
 // Sederhana tanpa dependensi: maks 120 request/menit per IP utk /api.
 // Kalau lewat, balas 429 — melindungi kuota Vercel dari pemakaian ekstrem.
-const ipHit = new Map();          // ip -> { menit, hitung }
-const MAKS_REQ_PER_MENIT = 120;
+const ipHit = new Map();          // ip|kelas -> { menit, hitung }
+// Bertingkat: resolve/search mahal dibatasi ketat, segmen stream longgar.
+function batasUntuk(path) {
+    if (path.startsWith('/api/stream/prepare/')) return 30;
+    if (path.startsWith('/api/stream/')) return 600;
+    return 90;
+}
 
 function cekRateLimit(req, res, next) {
-    const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
-               req.socket.remoteAddress || 'tak-dikenal';
+    const ip = req.ip || req.socket.remoteAddress || 'tak-dikenal';
     const sekarang = Math.floor(Date.now() / 60000); // nomor menit sekarang
 
-    let data = ipHit.get(ip);
+    const kunci = ip + '|' + batasUntuk(req.path);
+    let data = ipHit.get(kunci);
     if (!data || data.menit !== sekarang) {
         data = { menit: sekarang, hitung: 0 };
-        ipHit.set(ip, data);
+        ipHit.set(kunci, data);
     }
     data.hitung++;
 
@@ -65,10 +82,12 @@ function cekRateLimit(req, res, next) {
         }
     }
 
-    res.setHeader('X-RateLimit-Limit', MAKS_REQ_PER_MENIT);
-    res.setHeader('X-RateLimit-Remaining', Math.max(0, MAKS_REQ_PER_MENIT - data.hitung));
+    const batas = batasUntuk(req.path);
+    res.setHeader('X-RateLimit-Limit', batas);
+    res.setHeader('X-RateLimit-Remaining', Math.max(0, batas - data.hitung));
 
-    if (data.hitung > MAKS_REQ_PER_MENIT) {
+    if (data.hitung > batas) {
+        res.setHeader('Retry-After', '60');
         res.status(429).json({ error: 'Terlalu banyak request. Coba lagi sebentar.' });
         return;
     }
@@ -85,7 +104,7 @@ app.get('/', (req, res) => {
 /* Health check ringan (tanpa resolve lagu) untuk cek deploy/rotasi */
 app.get('/health', (req, res) => {
     const { sisaCooldown } = require('./ytdlp.js');
-    res.status(200).json({ ok: true, cooldownBotCheckDetik: sisaCooldown() });
+    res.status(200).json({ ok: true, cooldownBotCheckDetik: sisaCooldown(), uptimeDetik: Math.floor(process.uptime()) });
 });
 
 /* --------------------------------- Routes -------------------------------- */

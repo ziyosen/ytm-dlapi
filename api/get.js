@@ -132,7 +132,19 @@ function parsePlaylistPage(data) {
     return { name: title, tracks: uniq };
 }
 
+const ID_KOLEKSI = /^[A-Za-z0-9_-]{8,80}$/;
+const cacheKoleksi = new Map();
+async function koleksiCached(kunci, fn) {
+    const c = cacheKoleksi.get(kunci);
+    if (c && Date.now() - c.at < 10 * 60 * 1000) return c.data;
+    const data = await fn();
+    cacheKoleksi.set(kunci, { at: Date.now(), data });
+    if (cacheKoleksi.size > 100) cacheKoleksi.delete(cacheKoleksi.keys().next().value);
+    return data;
+}
+
 async function scrapePlaylist(id) {
+    if (!ID_KOLEKSI.test(id)) throw new Error('ID playlist tidak valid');
     const url = 'https://m.youtube.com/playlist?list=' + encodeURIComponent(id);
     const resp = await axios.get(url, {
         headers: { 'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.9' },
@@ -148,6 +160,7 @@ async function scrapePlaylist(id) {
 
 /* ============================== Album (ytmusic) ========================== */
 async function albumInfo(albumId) {
+    if (!ID_KOLEKSI.test(albumId)) throw new Error('ID album tidak valid');
     await init();
     const a = await ytmusic.getAlbum(albumId);
     return {
@@ -199,6 +212,7 @@ function cariDalam(obj, kunci, hasil) {
 }
 
 async function mixQueue(listId, videoId) {
+    if (!ID_KOLEKSI.test(listId)) throw new Error('ID mix tidak valid');
     const body = {
         context: { client: { clientName: 'WEB', clientVersion: '2.20250930.01.00', hl: 'id', gl: 'ID' } },
         playlistId: listId
@@ -333,14 +347,14 @@ router.get('/url', async function (req, res) {
             let pl;
             let startIndex = 0;
             if (/^RD/.test(p.listId)) {
-                pl = await mixQueue(p.listId, p.videoId);
+                pl = await koleksiCached('mix|' + p.listId + '|' + (p.videoId || ''), () => mixQueue(p.listId, p.videoId));
                 if (p.videoId) {
                     for (let i = 0; i < pl.tracks.length; i++) {
                         if (pl.tracks[i].videoId === p.videoId) { startIndex = i; break; }
                     }
                 }
             } else {
-                pl = await scrapePlaylist(p.listId);
+                pl = await koleksiCached('pl|' + p.listId, () => scrapePlaylist(p.listId));
                 if (p.videoId) {
                     for (let i = 0; i < pl.tracks.length; i++) {
                         if (pl.tracks[i].videoId === p.videoId) { startIndex = i; break; }
@@ -359,7 +373,7 @@ router.get('/url', async function (req, res) {
 
         // Link album YouTube Music
         if (p.albumId) {
-            const a = await albumInfo(p.albumId);
+            const a = await koleksiCached('alb|' + p.albumId, () => albumInfo(p.albumId));
             return res.status(200).json({
                 type: 'collection',
                 name: a.name,
@@ -374,12 +388,11 @@ router.get('/url', async function (req, res) {
         const t = await videoInfo(p.videoId);
         return res.status(200).json({ type: 'song', track: t });
     } catch (err) {
-        const pesan = String((err && err.message) || err);
-        let tambahan = '';
-        if (/Sign in to confirm|not a bot/i.test(pesan)) {
-            tambahan = ' — Server diblokir YouTube (IP datacenter). Pemilik server perlu mengisi env var YTDLP_COOKIES dengan cookies.txt akun Google.';
+        if (err && err.code === 'BOT_CHECK_COOLDOWN') {
+            res.setHeader('Retry-After', String(err.retryAfterSec || 90));
+            return res.status(429).json({ error: err.message, retryAfterSec: err.retryAfterSec || 90 });
         }
-        res.status(404).json({ error: 'Gagal membuka link: ' + pesan + tambahan });
+        res.status(502).json({ error: 'Gagal membuka link ini. Periksa linknya atau coba lagi sebentar.' });
     }
 });
 
@@ -388,22 +401,22 @@ router.get('/album/songs/:albumId', async function (req, res) {
     const id = req.params.albumId;
     try {
         if (/^MPREb_/.test(id)) {
-            return res.status(200).json(await albumInfo(id));
+            return res.status(200).json(await koleksiCached('alb|' + id, () => albumInfo(id)));
         }
-        const p = await scrapePlaylist(id);
+        const p = await koleksiCached('pl|' + id, () => scrapePlaylist(id));
         return res.status(200).json({ name: p.name, artist: '', cover: '', tracks: p.tracks });
     } catch (err) {
-        res.status(404).json({ error: 'Gagal memuat track: ' + (err.message || err) });
+        res.status(502).json({ error: 'Gagal memuat track. Coba lagi sebentar.' });
     }
 });
 
 /* ---- Daftar lagu sebuah playlist ---- */
 router.get('/album/playlist/:playlistId', async function (req, res) {
     try {
-        const p = await scrapePlaylist(req.params.playlistId);
+        const p = await koleksiCached('pl|' + req.params.playlistId, () => scrapePlaylist(req.params.playlistId));
         res.status(200).json({ name: p.name, artist: '', cover: '', tracks: p.tracks });
     } catch (err) {
-        res.status(404).json({ error: 'Gagal memuat playlist: ' + (err.message || err) });
+        res.status(502).json({ error: 'Gagal memuat playlist. Coba lagi sebentar.' });
     }
 });
 
@@ -424,3 +437,4 @@ router.get('/song/:videoId', function (req, res) {
 });
 
 module.exports = router;
+module.exports.parseLink = parseLink;

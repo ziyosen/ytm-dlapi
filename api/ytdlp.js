@@ -76,6 +76,9 @@ function argsDasar() {
         // untuk challenge/nsig YouTube sejak versi baru.
         '--js-runtimes', 'node'
     ];
+    // Hanya untuk tes lokal di belakang proxy TLS perusahaan/VM.
+    // JANGAN aktifkan di Railway/produksi.
+    if (process.env.YTDLP_NO_CHECK_CERT === '1') a.push('--no-check-certificate');
     const cf = cookiesFile();
     if (cf) { a.push('--cookies', cf); }
     if (PROXY_ENV) { a.push('--proxy', PROXY_ENV); }
@@ -190,19 +193,29 @@ const inflight = new Map();
    Semaphore global maks 1 proses yt-dlp. Klik cepat / prefetch /
    beberapa tab tidak lagi menembak YouTube bersamaan — pekerjaan
    berikutnya antre sebentar, bukan balapan. */
-let slotDipakai = false;
+/* Konkurensi terbatas (bukan 1 global): default 2 resolve bersamaan,
+   antrean maks 24. Di atas itu balas QUEUE_FULL (429) supaya server
+   tidak menumpuk proses yt-dlp saat ramai. Atur via RESOLVE_CONCURRENCY. */
+const MAKS_SLOT = Math.max(1, Math.min(8, parseInt(process.env.RESOLVE_CONCURRENCY || '2', 10) || 2));
+const MAKS_ANTRE = 24;
+let slotDipakai = 0;
 const antreSlot = [];
 function denganSlot(fn) {
     return new Promise(function (resolve, reject) {
         const jalan = function () {
-            slotDipakai = true;
+            slotDipakai++;
             Promise.resolve().then(fn).then(
-                function (v) { slotDipakai = false; const n = antreSlot.shift(); if (n) n(); resolve(v); },
-                function (e) { slotDipakai = false; const n = antreSlot.shift(); if (n) n(); reject(e); }
+                function (v) { slotDipakai--; const n = antreSlot.shift(); if (n) n(); resolve(v); },
+                function (e) { slotDipakai--; const n = antreSlot.shift(); if (n) n(); reject(e); }
             );
         };
-        if (slotDipakai) antreSlot.push(jalan);
-        else jalan();
+        if (slotDipakai < MAKS_SLOT) jalan();
+        else if (antreSlot.length < MAKS_ANTRE) antreSlot.push(jalan);
+        else {
+            const e = new Error('Server sedang sibuk memproses lagu. Coba lagi sebentar.');
+            e.code = 'QUEUE_FULL'; e.retryAfterSec = 10;
+            reject(e);
+        }
     });
 }
 
@@ -308,6 +321,8 @@ async function infoLaguInti(videoId, paksa, client) {
         cover: d.thumbnail || '',
         duration: d.duration || 0,
         size: d.filesize || d.filesize_approx || 0,
+        ext: d.ext || '',
+        acodec: d.acodec || '',
         url: d.url || ''
     };
 
@@ -340,7 +355,10 @@ function sisaCooldown() {
 function infoLagu(videoId, paksa, client) {
     if (!client) {
         const c = cache.get(videoId + '|');
-        if (c && Date.now() - c.at < TTL && !paksa) return Promise.resolve(c.data);
+        if (c && Date.now() - c.at < TTL && !paksa) {
+            cache.delete(videoId + '|'); cache.set(videoId + '|', c); // LRU
+            return Promise.resolve(c.data);
+        }
         return resolveSekali(videoId, paksa, '');
     }
     return resolveSekali(videoId, paksa, client);

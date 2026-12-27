@@ -1,13 +1,16 @@
 # ytm-dlapi
 
-🎵 Pemutar musik YouTube Music — Express + yt-dlp (backend) dan Astro (Web UI).
-Streaming online saja: lagu tidak diunduh/disimpan, tanpa ffmpeg.
+🎵 Zeinth Music — pemutar musik web pola YouTube Music.
+Express + yt-dlp (backend) dan Astro (Web UI).
+Streaming online saja: lagu tidak diunduh/disimpan. Format audio asli
+diprioritaskan; ffmpeg hanya fallback/remux (hemat CPU Railway).
 
 Fitur: cari lagu/album, putar dari link, playlist, dan mix radio (RD…),
 antrean dengan lanjut otomatis.
 
 Logika pemutaran (rapi seperti bot musik Telegram):
-- Satu lagu aktif, satu resolve pada satu waktu (semaphore server).
+- Satu lagu aktif per pengguna; resolve bersama dibatasi konkurensi
+  (default 2, `RESOLVE_CONCURRENCY`) + antrean maks 24 + cache bersama.
 - Satu jalur utama (client default) + satu fallback (`tv`), tanpa retry berlapis.
 - Prefetch hanya satu lagu berikutnya, setelah lagu aktif benar-benar berbunyi.
 - Bot-check/429 memicu cooldown 90 detik (HTTP 429 + `Retry-After`),
@@ -16,7 +19,14 @@ Logika pemutaran (rapi seperti bot musik Telegram):
 
 Build UI: `npm run build:ui` (sumber di `ui/`, hasil statis di `public/`).
 Jalankan: `npm start` lalu buka `http://localhost:3000`.
-Health check: `GET /health`.
+Tes: `npm test`. Health check: `GET /health`.
+
+Deploy Railway (satu service musik terpisah): `Dockerfile` +
+`railway.json` sudah siap (Node 24 = JS runtime yt-dlp, yt-dlp terbaru
+saat build, ffmpeg). Env opsional: `RESOLVE_CONCURRENCY`,
+`CORS_ORIGINS` (default same-origin saja), `TRUST_PROXY=1` (sudah
+di Dockerfile). Jangan aktifkan `YTDLP_NO_CHECK_CERT` di produksi —
+itu hanya untuk tes lokal di belakang proxy TLS.
 
 ### A Quick Front-End that I created 😑
 ![Example Frontend](/example-frontend/example-frontend.png)

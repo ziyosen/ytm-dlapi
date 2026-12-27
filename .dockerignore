@@ -1,0 +1,7 @@
+node_modules
+ui/node_modules
+ui/.astro
+.git
+.100x
+bin
+*.md

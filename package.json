@@ -1,1 +1,26 @@
-{"dependencies":{"axios":"^1.7.7","express":"^4.18.2","ytmusic-api":"^5.3.1"},"description":"Pemutar musik YouTube (Express + yt-dlp + Astro UI) — streaming online saja, tanpa download lagu, tanpa ffmpeg","devDependencies":{"astro":"^5.13.0"},"engines":{"node":"24.x"},"license":"ISC","main":"index.js","name":"ytm-dlapi","repository":"https://github.com/ziyosen/ytm-dlapi.git","scripts":{"build:ui":"astro build --root ./ui","dev":"node index.js","postinstall":"node scripts/fetch-ytdlp.js","start":"node index.js"},"version":"3.1.0"}
+{
+  "dependencies": {
+    "axios": "^1.7.7",
+    "express": "^4.18.2",
+    "ytmusic-api": "^5.3.1"
+  },
+  "description": "Pemutar musik web (Express + yt-dlp + Astro UI) — streaming online, format audio asli, ffmpeg fallback",
+  "devDependencies": {
+    "astro": "^5.13.0"
+  },
+  "engines": {
+    "node": "24.x"
+  },
+  "license": "ISC",
+  "main": "index.js",
+  "name": "ytm-dlapi",
+  "repository": "https://github.com/ziyosen/ytm-dlapi.git",
+  "scripts": {
+    "build:ui": "astro build --root ./ui",
+    "dev": "node index.js",
+    "postinstall": "node scripts/fetch-ytdlp.js",
+    "start": "node index.js",
+    "test": "node --test test/range.test.js"
+  },
+  "version": "3.1.0"
+}

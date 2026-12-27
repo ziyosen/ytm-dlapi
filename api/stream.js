@@ -14,6 +14,7 @@
 const express = require('express');
 const { Readable } = require('stream');
 const { infoLagu, lupakan } = require('./ytdlp.js');
+const { parseRange } = require('./range.js');
 
 const router = express.Router();
 
@@ -27,14 +28,12 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
 const UKURAN_SEG = 12 * 1024 * 1024;
 
 function balasErrorResolve(res, err) {
-    if (err && err.code === 'BOT_CHECK_COOLDOWN') {
+    if (err && (err.code === 'BOT_CHECK_COOLDOWN' || err.code === 'QUEUE_FULL')) {
         res.setHeader('Retry-After', String(err.retryAfterSec || 90));
         return res.status(429).json({ error: err.message, retryAfterSec: err.retryAfterSec || 90 });
     }
-    return res.status(502).json({
-        error: 'Gagal memutar lagu: ' + ((err && err.message) || err) +
-            '. Kalau server kena bot-check, pemilik server perlu YTDLP_COOKIES.'
-    });
+    // Jangan bocorkan detail upstream/cookie ke publik.
+    return res.status(502).json({ error: 'Gagal memutar lagu ini. Coba lagu lain atau tunggu sebentar.' });
 }
 
 router.get('/song/:videoId', async function (req, res) {
@@ -43,22 +42,16 @@ router.get('/song/:videoId', async function (req, res) {
         return res.status(400).json({ error: 'videoId tidak valid' });
     }
 
-    /* Potongan Range yang diminta browser (atau segmen pertama) */
-    let mulai = 0, akhir = UKURAN_SEG - 1;
-    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
-    if (m) {
-        if (m[1] !== '') mulai = parseInt(m[1], 10);
-        akhir = m[2] !== '' ? parseInt(m[2], 10) : mulai + UKURAN_SEG - 1;
-        if (akhir - mulai + 1 > UKURAN_SEG) akhir = mulai + UKURAN_SEG - 1;
-    }
-
+    const rangeHeader = req.headers.range || '';
     try {
         let info = await infoLagu(videoId, false, '');
         const totalUkuran = info.size || 0;
-        if (totalUkuran && mulai >= totalUkuran) {
+        const r = parseRange(rangeHeader, totalUkuran, UKURAN_SEG) || { mulai: 0, akhir: UKURAN_SEG - 1 };
+        if (r.tidakPuas) {
+            if (totalUkuran) res.setHeader('Content-Range', 'bytes */' + totalUkuran);
             return res.status(416).json({ error: 'Range di luar ukuran audio' });
         }
-        if (totalUkuran && akhir >= totalUkuran) akhir = totalUkuran - 1;
+        let mulai = r.mulai, akhir = r.akhir;
 
         const ambil = function (url) {
             return fetch(url, { headers: { 'User-Agent': UA, Range: 'bytes=' + mulai + '-' + akhir } });
@@ -83,7 +76,8 @@ router.get('/song/:videoId', async function (req, res) {
         }
 
         res.status(206);
-        res.setHeader('Content-Type', upstream.headers.get('content-type') || 'audio/mp4');
+        const TIPE = { m4a: 'audio/mp4', mp4: 'audio/mp4', webm: 'audio/webm', opus: 'audio/ogg', ogg: 'audio/ogg', mp3: 'audio/mpeg' };
+        res.setHeader('Content-Type', upstream.headers.get('content-type') || TIPE[info.ext] || 'audio/mp4');
         res.setHeader('Accept-Ranges', 'bytes');
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('X-Sumber', 'stream');
@@ -126,11 +120,11 @@ router.get('/prepare/:videoId', async function (req, res) {
         const info = await infoLagu(videoId, false, '');
         res.status(200).json({ ok: true, videoId: videoId, title: info.title });
     } catch (err) {
-        if (err && err.code === 'BOT_CHECK_COOLDOWN') {
+        if (err && (err.code === 'BOT_CHECK_COOLDOWN' || err.code === 'QUEUE_FULL')) {
             res.setHeader('Retry-After', String(err.retryAfterSec || 90));
             return res.status(429).json({ ok: false, error: err.message, retryAfterSec: err.retryAfterSec || 90 });
         }
-        res.status(502).json({ ok: false, error: (err && err.message) || String(err) });
+        res.status(502).json({ ok: false, error: 'Lagu berikutnya belum bisa disiapkan.' });
     }
 });
 
