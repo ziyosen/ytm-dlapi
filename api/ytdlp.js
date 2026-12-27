@@ -277,22 +277,19 @@ async function infoLaguInti(videoId, paksa, client) {
        YouTube lagi. (Cache hit sudah kembali di atas sebelum titik ini.) */
     if (Date.now() < cooldownSampai) throw errorCooldown();
 
-    /* SATU JALUR UTAMA + SATU FALLBACK, tanpa retry berlapis.
-       Utama = client web (web_safari,mweb) + PO token bgutil dengan
-       fetch_pot=always: tanpa itu token tidak diminta untuk request
-       player dan IP datacenter langsung kena bot-check (terbukti di
-       Railway 27 Des 2026, client default+tv dua-duanya 429).
-       Fallback = android_vr (tidak butuh PO token).
-       Bisa diatur via YTDLP_PLAYER_CLIENTS / YTDLP_FALLBACK_CLIENT
-       untuk tes terukur tanpa ubah kode. Tanpa cookie akun siapa pun. */
-    const clientUtama = process.env.YTDLP_PLAYER_CLIENTS || 'mweb,web_music';
-    const clientFallback = process.env.YTDLP_FALLBACK_CLIENT || 'android_vr';
+    /* Pola limusic (SimoHypers/limusic, GPL-3.0; pola saja, bukan kode):
+       VISIONOS = URL langsung tanpa cipher/PO token dan main sampai
+       habis; ANDROID_VR hanya melayani 1 MiB pertama (segmen berikutnya
+       403 — persis gejala kita), jadi android_vr TIDAK dipakai lagi.
+       Urutan: visionos -> mweb,web_music + PO token bgutil -> cookie. */
+    const clientUtama = process.env.YTDLP_PLAYER_CLIENTS || 'visionos';
+    const clientFallback = process.env.YTDLP_FALLBACK_CLIENT || 'mweb,web_music';
     async function cobaResolve(clientCoba, pakaiCookie) {
         const tambahan = clientCoba
             ? ['--extractor-args', 'youtube:player_client=' + clientCoba + ';fetch_pot=always']
             : [];
         return jalankan(
-            ['-J', '-f', process.env.YTDLP_FORMAT || 'bestaudio[ext=webm][protocol=https]/bestaudio[protocol=https]/best[protocol=https]'].concat(argsDasar(pakaiCookie), tambahan, [
+            ['-J', '-f', process.env.YTDLP_FORMAT || 'bestaudio[protocol=https]/best[protocol=https]'].concat(argsDasar(pakaiCookie), tambahan, [
                 'https://www.youtube.com/watch?v=' + videoId
             ])
         );
@@ -402,7 +399,7 @@ function unduhAudio(videoId, basisPath) {
 async function unduhAudioInti(videoId, basisPath) {
     if (Date.now() < cooldownSampai) throw errorCooldown();
     const clientUtama = process.env.YTDLP_PLAYER_CLIENTS || 'mweb,web_music';
-    const formatUtama = process.env.YTDLP_FORMAT || 'bestaudio[ext=webm][protocol=https]/bestaudio[protocol=https]/best[protocol=https]';
+    const formatUtama = process.env.YTDLP_FORMAT || 'bestaudio[protocol=https]/best[protocol=https]';
     /* Varian terukur, berhenti di yang pertama berhasil. Referensi
        PO Token Guide yt-dlp (dicek 27 Des 2026): client paksa lama bisa
        usang; default yt-dlp kini tv_samsung/visionos/web (dengan cookie
