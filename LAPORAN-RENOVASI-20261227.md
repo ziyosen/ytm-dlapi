@@ -385,3 +385,26 @@ Menunggu gas Bos untuk deploy Railway.
   Sisa: seek dingin pertama masih lambat karena antre resolve +
   IP Railway ditolak segmen; perlu prioritas resolve pengguna di
   atas penghangat/background bila Bos gas tahap berikut.
+
+## UI gabungan dua CodePen, tetap Astro (27 Des 2026 21:56 WIB)
+- Referensi Bos: Idin-Spea zYXZNPZ (pastel biru/pink bubble, kartu
+  putih membulat, Now Playing cover bundar berputar) + ecemgo
+  MWxjXeq (dashboard kaca gelap, slider/hero, artis bundar, album,
+  rekomendasi, player). Inspirasi pola saja, ditulis ulang; kode
+  CodePen tidak dicopy mentah (lisensi tidak jelas).
+- Tetap Astro statis satu halaman, tanpa library UI tambahan;
+  Google Fonts dilepas, font sistem dipakai biar enteng.
+- Beranda: hero slider kaca + cover bundar unggulan, rail
+  "Artis untukmu" (klik = cari artis), "Dengarkan lagi",
+  "Rekomendasi untukmu". Album/search/playlist/radio tetap.
+- Now Playing pastel terang: cover bundar berputar saat playing,
+  visualizer garis, antrean kartu putih satu kolom di mobile.
+  Mini player mobile pastel, desktop kaca gelap; cover bundar.
+- Fungsi dipertahankan: search, playlist, radio, cache perangkat,
+  background Media Session/PWA, seek simpel. Target sentuh >=44px.
+- Bukti lokal: build Astro lolos, unit 19/19, HTML publik lokal
+  85.743 byte (gzip 22.268 byte), overflow mobile 390/390,
+  desktop 1430/1440. Screenshot desktop/mobile/daftar putar/
+  Now Playing: shots/*codepen*.png (cover contoh lokal; sebagian
+  cover asli fallback placeholder di headless Keira karena proxy,
+  visual cover asli tetap perlu mata Bos di HP).
