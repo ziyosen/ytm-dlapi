@@ -373,3 +373,15 @@ Menunggu gas Bos untuk deploy Railway.
   dijadwalkan sesudah 20 detik segmen awal berhasil.
 - Bukti lokal: build UI lolos, unit 19/19 (2 tes baru: jadwal
   background tidak menunggu unduh + dedupe, kegagalan ditahan).
+- Bukti publik commit da67b95 deploy SUCCESS (zeinth-music saja):
+  home 200, search Hindia 200 2,38 dtk, radio 200, health cooldown 0.
+  Seek tengah 2 MiB lagu dingin: 502 dalam 21,53 dtk — TIDAK lagi
+  menunggu unduh utuh, tetapi antre di belakang resolve penghangat
+  (semaphore 1) + segmen ditolak + resolver alternatif negative
+  cache. Background fill lalu mengisi cache (2 lagu 12.110.368 byte).
+  Seek tengah sesudah ter-cache: 206 cache-audio 1,21 dtk
+  (262.144 byte, Content-Range benar). Lagu utuh 15/15 segmen
+  cache-audio. Manifest/sw 200, Media Session ada di HTML.
+  Sisa: seek dingin pertama masih lambat karena antre resolve +
+  IP Railway ditolak segmen; perlu prioritas resolve pengguna di
+  atas penghangat/background bila Bos gas tahap berikut.
