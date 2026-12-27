@@ -447,3 +447,40 @@ Menunggu gas Bos untuk deploy Railway.
   `music-alt` -> localhost:3006, set `ZEINTH_API_ALT` di frontend VM
   (dan muse saat handover), uji satu lagu dingin + failover paksa.
 - Zona/Animeku tidak disentuh, publik keduanya 200.
+
+## Failover Altare terdeploy (27 Des 2026 ±23:00 WIB)
+
+- Bos menyetujui deploy paket `zeinth-altare-backend.tgz` di Altare.
+- Altare sempat restart: supervisor utama dinyalakan lagi (Zona :3000, apinime :3003, Animeku :3004 = 200, nonton :8090 root 404 desain).
+- Backend Zeinth terdeploy di Altare :3006 + frontend lokal :3005, node /opt/node v22.14.0, yt-dlp 2026.12.12 + ytmusicapi 1.12.5 di venv, tanpa cookie Bos, tanpa SABR, tanpa ffmpeg (tidak dipakai backend). Server bgutil PO token belum terpasang; plugin zip ada tapi YTDLP_PLUGIN_DIRS dimatikan.
+- Quick tunnel backend: https://violin-raised-stephen-stands.trycloudflare.com (URL acak, berubah bila tunnel restart).
+- Frontend VM muse: ZEINTH_API_ALT diset ke URL itu, service restart, health gabungan failoverSiap:true (Railway cooldown 478 dtk, Altare 0 saat diset).
+- Uji satu lagu dingin "Ditelan Alam" (soWh0hI3mgY) lewat music.xinquins.de5.net: failover terbukti pindah Railway -> Altare (x-zeinth-backend: altare, x-zeinth-failover: 1), tetapi Altare juga kena bot-check "Sign in to confirm you're not a bot" di semua client (visionos-innertube, visionos, mweb/web_music), 429 dalam 8,26 dtk, cooldown Altare 90 dtk. Lagu belum bunyi; IP Altare datacenter juga ditandai YouTube, PO token saja tidak menembus blokir IP tanpa cookie.
+- Bug pola pgrep quick tunnel (spawn berulang) diperbaiki; hook supervisor-zeinth ditambah ke /opt/zain/supervisor.sh.
+- Parity ZEINTH_API_ALT ke yeyy belum (reserve paused); pasang saat handover berikutnya. URL quick tunnel perlu dicek ulang tiap Altare/tunnel restart; hostname named tunnel lebih stabil.
+
+## bgutil Altare + client WebPO (28 Des 2026 ±00:10-00:23 WIB)
+
+- Bos menyetujui urutan: perbaiki bgutil Altare, client
+  `web_safari,mweb,tv`, push GitHub, redeploy Railway, update Altare,
+  buktikan `ejsSiap` dua backend, tes satu lagu dingin lalu berhenti.
+- Client yt-dlp diganti set WebPO saja `web_safari,mweb,tv` +
+  `fetch_pot=always` (resolve dan unduh-cache); visionos/mweb,web_music
+  tidak lagi dipakai yt-dlp. Health menambah `ejsSiap` + `bgutilSiap`.
+- Push GitHub commit `81acf2b`; Railway `zeinth-music` redeploy commit
+  itu SUCCESS, health `ejsSiap:true`, `bgutilSiap:true`, cooldown 0.
+- Altare: server bgutil 2.0.2 dibangun dari sumber resmi
+  (`/opt/zeinth/bgutil/server/build/main.js`), supervisor menjalankan
+  bgutil 127.0.0.1:4416 + backend :3006 dengan `YTDLP_PLUGIN_DIRS`,
+  pidfile tunnel + backoff 120 dtk. Tunnel duplikat dibersihkan,
+  tersisa 1. Health Altare `ejsSiap:true`, `bgutilSiap:true`.
+  Disk Altare sempit (±421 MB bebas sesudah cache npm dibersihkan).
+- Tes SATU lagu dingin "Ditelan Alam" Eva Kholiq (1ROhrWrHVV4) lewat
+  music.xinquins.de5.net: 206 audio/webm 262144 byte dalam 2,29 dtk,
+  backend Railway, cooldown tetap 0. Log Railway: resolver yang menang
+  `visionos-innertube`, jadi set client yt-dlp `web_safari,mweb,tv`
+  dan pembuatan PO token bgutil BELUM terbukti di tes ini (jalur
+  visionos tidak membutuhkannya). Berhenti, tidak tes lagu kedua.
+- Music/Zona/Animeku publik 200, health gabungan `failoverSiap:true`.
+- Parity `ZEINTH_API_ALT` + frontend musik ke yeyy tetap saat handover
+  berikutnya (reserve paused, tidak di-exec).

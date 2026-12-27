@@ -37,6 +37,7 @@ if [ ! -f "$DIR/bgutil/server/build/main.js" ]; then
     | tar -xz -C "$DIR/bgutil.tmp" --strip-components=1
   mv "$DIR/bgutil.tmp" "$DIR/bgutil"
   (cd "$DIR/bgutil/server" && npm ci --no-audit --no-fund && npx tsc && npm prune --omit=dev --no-audit --no-fund)
+  npm cache clean --force >/dev/null 2>&1 || true
 fi
 test -f "$DIR/bgutil/server/build/main.js"
 echo "bgutil server siap: $DIR/bgutil/server/build/main.js"
