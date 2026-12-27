@@ -53,16 +53,22 @@ router.get('/song/:videoId', async function (req, res) {
         }
         let mulai = r.mulai, akhir = r.akhir;
 
-        const ambil = function (url) {
-            return fetch(url, { headers: { 'User-Agent': UA, Range: 'bytes=' + mulai + '-' + akhir } });
+        const ambil = function (inf) {
+            const h = Object.assign({}, inf.headers || {});
+            if (!h['User-Agent'] && !h['user-agent']) h['User-Agent'] = UA;
+            h.Range = 'bytes=' + mulai + '-' + akhir;
+            return fetch(inf.url, { headers: h });
         };
 
-        let upstream = await ambil(info.url);
+        let upstream = await ambil(info);
         if (upstream.status === 403 || upstream.status === 401) {
-            /* URL kedaluwarsa: resolve ulang satu kali, lalu coba lagi */
-            lupakan(videoId, '');
-            info = await infoLagu(videoId, true, '');
-            upstream = await ambil(info.url);
+            /* URL ditolak/kedaluwarsa: coba client fallback android_vr
+               satu kali (fingerprint + header berbeda), bukan retry sama. */
+            try {
+                const infoFb = await infoLagu(videoId, false, process.env.YTDLP_FALLBACK_CLIENT || 'android_vr');
+                const upFb = await ambil(infoFb);
+                if (upFb.ok || upFb.status === 206) { info = infoFb; upstream = upFb; }
+            } catch (e) { /* pertahankan upstream 403 untuk pesan error */ }
         }
         if (!upstream.ok && upstream.status !== 206) {
             return res.status(502).json({ error: 'Server audio YouTube menolak (HTTP ' + upstream.status + ')' });

@@ -331,7 +331,10 @@ async function infoLaguInti(videoId, paksa, client) {
         size: d.filesize || d.filesize_approx || 0,
         ext: d.ext || '',
         acodec: d.acodec || '',
-        url: d.url || ''
+        url: d.url || '',
+        // Header persis yang dipakai yt-dlp (UA client web_safari/mweb).
+        // Fetch googlevideo dengan UA lain = 403 (terbukti 27 Des 2026).
+        headers: d.http_headers || {}
     };
 
     if (!data.url) throw new Error('URL audio tidak ditemukan untuk video ini');
