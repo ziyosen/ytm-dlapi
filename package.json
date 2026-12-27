@@ -4,7 +4,7 @@
     "express": "^4.18.2",
     "ytmusic-api": "^5.3.1"
   },
-  "description": "Pemutar musik web (Express + yt-dlp + Astro UI) — streaming online, format audio asli, ffmpeg fallback",
+  "description": "Pemutar musik web (Express + yt-dlp + Astro UI) \u2014 streaming online, format audio asli, ffmpeg fallback",
   "devDependencies": {
     "astro": "^5.13.0"
   },
@@ -20,7 +20,7 @@
     "dev": "node index.js",
     "postinstall": "node scripts/fetch-ytdlp.js",
     "start": "node index.js",
-    "test": "node --test test/range.test.js"
+    "test": "node --test test/range.test.js test/audiocache.test.js"
   },
   "version": "3.1.0"
 }

@@ -1,0 +1,165 @@
+'use strict';
+/* Cache file audio ephemeral (disk container Railway, hilang saat redeploy).
+   Lagu yang berhasil diputar/di-prepare diisi ke cache di latar belakang;
+   putar ulang dilayani dari file lokal tanpa resolve YouTube lagi, jadi
+   bot-check/cooldown tidak menghalangi lagu yang sudah pernah bunyi.
+   Batas: total + per-lagu + TTL, eviksi LRU. Tanpa cookie siapa pun. */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { Readable } = require('stream');
+const { pipeline } = require('stream/promises');
+
+function angkaEnv(nama, bawaan) {
+    const n = parseInt(process.env[nama] || '', 10);
+    return Number.isFinite(n) && n > 0 ? n : bawaan;
+}
+const DIR = process.env.AUDIO_CACHE_DIR || path.join(os.tmpdir(), 'zeinth-audio-cache');
+const MAKS_TOTAL = angkaEnv('AUDIO_CACHE_MAX_MB', 512) * 1024 * 1024;
+const MAKS_PER_LAGU = angkaEnv('AUDIO_CACHE_SONG_MAX_MB', 25) * 1024 * 1024;
+const TTL_MS = angkaEnv('AUDIO_CACHE_TTL_HOURS', 12) * 3600 * 1000;
+const ID_VALID = /^[A-Za-z0-9_-]{11}$/;
+const EXT_VALID = /^[a-z0-9]{2,5}$/;
+
+const indeks = new Map(); // videoId -> {file,size,ext,at} urutan = LRU
+let totalByte = 0;
+let siapDir = false;
+
+function pastikanDir() {
+    if (siapDir) return true;
+    try { fs.mkdirSync(DIR, { recursive: true }); siapDir = true; } catch (e) { return false; }
+    // Muat sisa file dari proses sebelumnya (container sama).
+    try {
+        for (const nama of fs.readdirSync(DIR)) {
+            const m = /^([A-Za-z0-9_-]{11})\.([a-z0-9]{2,5})$/.exec(nama);
+            if (!m) continue;
+            const file = path.join(DIR, nama);
+            try {
+                const st = fs.statSync(file);
+                if (!st.isFile() || st.size === 0 || st.size > MAKS_PER_LAGU) { fs.unlinkSync(file); continue; }
+                indeks.set(m[1], { file, size: st.size, ext: m[2], at: st.mtimeMs });
+                totalByte += st.size;
+            } catch (e) { /* abaikan */ }
+        }
+        // Urutkan LRU dari mtime terlama, lalu eviksi bila lewat batas.
+        const urut = [...indeks.entries()].sort((a, b) => a[1].at - b[1].at);
+        indeks.clear(); for (const [k, v] of urut) indeks.set(k, v);
+        eviksi();
+    } catch (e) { /* cache opsional, jangan jatuhkan server */ }
+    return true;
+}
+
+function hapusEntri(videoId) {
+    const e = indeks.get(videoId);
+    if (!e) return;
+    indeks.delete(videoId);
+    totalByte -= e.size;
+    try { fs.unlinkSync(e.file); } catch (err) { /* abaikan */ }
+}
+
+function eviksi() {
+    const now = Date.now();
+    for (const [id, e] of [...indeks]) if (now - e.at > TTL_MS) hapusEntri(id);
+    while (totalByte > MAKS_TOTAL && indeks.size > 1) {
+        hapusEntri(indeks.keys().next().value); // paling lama tidak dipakai
+    }
+}
+
+/* Ambil entri cache yang masih segar; sentuh LRU. null bila tidak ada. */
+function ambil(videoId) {
+    if (!ID_VALID.test(videoId) || !pastikanDir()) return null;
+    const e = indeks.get(videoId);
+    if (!e) return null;
+    if (Date.now() - e.at > TTL_MS) { hapusEntri(videoId); return null; }
+    try {
+        const st = fs.statSync(e.file);
+        if (!st.isFile() || st.size !== e.size) { hapusEntri(videoId); return null; }
+    } catch (err) { hapusEntri(videoId); return null; }
+    indeks.delete(videoId); indeks.set(videoId, e); // jadi paling baru
+    return e;
+}
+
+/* Isi cache dari info hasil resolve yang SUDAH terbukti bisa diputar.
+   Satu pengisian pada satu waktu (antrean), dedupe per lagu. */
+const antreIsi = [];
+const sedangIsi = new Set();
+let mengisi = false;
+
+function jadwalkanIsi(info) {
+    if (!info || !ID_VALID.test(info.videoId || '') || !info.url) return;
+    if (ambil(info.videoId) || sedangIsi.has(info.videoId)) return;
+    if (info.size && info.size > MAKS_PER_LAGU) return;
+    sedangIsi.add(info.videoId);
+    antreIsi.push(info);
+    prosesAntreIsi();
+}
+
+async function prosesAntreIsi() {
+    if (mengisi) return;
+    mengisi = true;
+    while (antreIsi.length) {
+        const info = antreIsi.shift();
+        try { await isiSatu(info); } catch (e) { /* gagal isi = tetap streaming biasa */ }
+        sedangIsi.delete(info.videoId);
+    }
+    mengisi = false;
+}
+
+async function isiSatu(info) {
+    if (!pastikanDir() || ambil(info.videoId)) return;
+    const ext = EXT_VALID.test(info.ext || '') ? info.ext : 'webm';
+    const tujuan = path.join(DIR, info.videoId + '.' + ext);
+    const sementara = tujuan + '.part';
+    const h = Object.assign({}, info.headers || {});
+    const resp = await fetch(info.url, { headers: h });
+    if (!resp.ok || !resp.body) throw new Error('upstream ' + resp.status);
+    let tertulis = 0;
+    const sumber = Readable.fromWeb(resp.body);
+    sumber.on('data', (d) => {
+        tertulis += d.length;
+        if (tertulis > MAKS_PER_LAGU) sumber.destroy(new Error('lewat batas per lagu'));
+    });
+    try {
+        await pipeline(sumber, fs.createWriteStream(sementara));
+    } catch (e) {
+        try { fs.unlinkSync(sementara); } catch (err) { /* abaikan */ }
+        throw e;
+    }
+    if (!tertulis) { try { fs.unlinkSync(sementara); } catch (e) { /* abaikan */ } return; }
+    fs.renameSync(sementara, tujuan);
+    const lama = indeks.get(info.videoId);
+    if (lama) totalByte -= lama.size;
+    indeks.delete(info.videoId);
+    indeks.set(info.videoId, { file: tujuan, size: tertulis, ext, at: Date.now() });
+    totalByte += tertulis;
+    eviksi();
+}
+
+/* Prewarm bertahap: resolve+isi satu per satu dengan jeda, berhenti
+   hormat cooldown bot-check. Dipakai untuk Pilihan cepat halaman depan. */
+let prewarmJalan = false;
+function prewarm(videoIds, jedaMs) {
+    const ids = (videoIds || []).filter((id) => ID_VALID.test(id || '')).slice(0, 8);
+    if (!ids.length || prewarmJalan) return;
+    prewarmJalan = true;
+    (async function () {
+        const { infoLagu, sisaCooldown } = require('./ytdlp.js');
+        for (const id of ids) {
+            if (ambil(id)) continue;
+            if (sisaCooldown() > 0) break; // jangan tembak saat cooldown
+            try {
+                const info = await infoLagu(id, false, '');
+                jadwalkanIsi(info);
+            } catch (e) { break; } // bot-check/gagal: berhenti, bukan burst
+            await new Promise((r) => setTimeout(r, jedaMs || 15000));
+        }
+        prewarmJalan = false;
+    })().catch(function () { prewarmJalan = false; });
+}
+
+function statistik() {
+    pastikanDir();
+    return { lagu: indeks.size, byte: totalByte, maksByte: MAKS_TOTAL, maksPerLaguByte: MAKS_PER_LAGU, ttlJam: TTL_MS / 3600000 };
+}
+
+module.exports = { ambil, jadwalkanIsi, prewarm, statistik, _indeks: indeks };

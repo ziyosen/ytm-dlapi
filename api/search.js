@@ -9,6 +9,7 @@ const YTMusic = M.default || M;   // v5 mengekspor class langsung
 const ytmusic = new YTMusic();
 const express = require('express');
 const router = express.Router();
+const audioCache = require('./audiocache.js');
 
 /* initialize() cukup sekali, lalu dipakai bersama */
 let siap = null;
@@ -85,6 +86,11 @@ router.get('/song/search', function (req, res) {
         return init().then(function () { return ytmusic.searchSongs(q); });
     })
         .then(function (list) {
+            // Pilihan cepat halaman depan: hangatkan cache bertahap
+            // (jeda + hormat cooldown di audiocache.prewarm).
+            if (q.toLowerCase() === 'lagu indonesia populer') {
+                audioCache.prewarm((list || []).slice(0, 6).map(function (s) { return s.videoId; }));
+            }
             res.setHeader('Cache-Control', 'public, max-age=60');
             res.status(200).json((list || []).slice(0, 30).map(function (s) {
                 return {

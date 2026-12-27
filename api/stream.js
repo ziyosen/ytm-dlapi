@@ -15,6 +15,9 @@ const express = require('express');
 const { Readable } = require('stream');
 const { infoLagu, lupakan } = require('./ytdlp.js');
 const { parseRange } = require('./range.js');
+const fs = require('fs');
+const audioCache = require('./audiocache.js');
+const TIPE = { m4a: 'audio/mp4', mp4: 'audio/mp4', webm: 'audio/webm', opus: 'audio/ogg', ogg: 'audio/ogg', mp3: 'audio/mpeg' };
 
 const router = express.Router();
 
@@ -43,6 +46,27 @@ router.get('/song/:videoId', async function (req, res) {
     }
 
     const rangeHeader = req.headers.range || '';
+    // Cache audio dulu: lagu yang sudah pernah bunyi dilayani dari file
+    // lokal tanpa resolve YouTube (kebal cooldown bot-check).
+    const dariCache = audioCache.ambil(videoId);
+    if (dariCache) {
+        const r = parseRange(rangeHeader, dariCache.size, UKURAN_SEG) || { mulai: 0, akhir: Math.min(UKURAN_SEG, dariCache.size) - 1 };
+        if (r.tidakPuas) {
+            res.setHeader('Content-Range', 'bytes */' + dariCache.size);
+            return res.status(416).json({ error: 'Range di luar ukuran audio' });
+        }
+        res.status(206);
+        res.setHeader('Content-Type', TIPE[dariCache.ext] || 'audio/webm');
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Sumber', 'cache-audio');
+        res.setHeader('Content-Range', 'bytes ' + r.mulai + '-' + r.akhir + '/' + dariCache.size);
+        res.setHeader('Content-Length', String(r.akhir - r.mulai + 1));
+        const body = fs.createReadStream(dariCache.file, { start: r.mulai, end: r.akhir });
+        req.on('close', function () { try { body.destroy(); } catch (e) {} });
+        body.on('error', function () { try { res.end(); } catch (e) {} });
+        return body.pipe(res);
+    }
     try {
         let info = await infoLagu(videoId, false, '');
         const totalUkuran = info.size || 0;
@@ -73,6 +97,9 @@ router.get('/song/:videoId', async function (req, res) {
         if (!upstream.ok && upstream.status !== 206) {
             return res.status(502).json({ error: 'Server audio YouTube menolak (HTTP ' + upstream.status + ')' });
         }
+        // Terbukti bisa diputar: isi cache audio di latar belakang
+        // supaya putar ulang tidak perlu resolve YouTube lagi.
+        audioCache.jadwalkanIsi(info);
 
         let total = totalUkuran;
         const cr = upstream.headers.get('content-range');
@@ -82,7 +109,6 @@ router.get('/song/:videoId', async function (req, res) {
         }
 
         res.status(206);
-        const TIPE = { m4a: 'audio/mp4', mp4: 'audio/mp4', webm: 'audio/webm', opus: 'audio/ogg', ogg: 'audio/ogg', mp3: 'audio/mpeg' };
         res.setHeader('Content-Type', TIPE[info.ext] || upstream.headers.get('content-type') || 'audio/mp4');
         res.setHeader('Accept-Ranges', 'bytes');
         res.setHeader('Cache-Control', 'no-store');
@@ -122,8 +148,12 @@ router.get('/prepare/:videoId', async function (req, res) {
     if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
         return res.status(400).json({ error: 'videoId tidak valid' });
     }
+    if (audioCache.ambil(videoId)) {
+        return res.status(200).json({ ok: true, videoId: videoId, cached: true });
+    }
     try {
         const info = await infoLagu(videoId, false, '');
+        audioCache.jadwalkanIsi(info);
         res.status(200).json({ ok: true, videoId: videoId, title: info.title });
     } catch (err) {
         if (err && (err.code === 'BOT_CHECK_COOLDOWN' || err.code === 'QUEUE_FULL')) {

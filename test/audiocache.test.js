@@ -1,0 +1,29 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert');
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+process.env.AUDIO_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'zeinth-cache-test-'));
+process.env.AUDIO_CACHE_MAX_MB = '1';
+const cache = require('../api/audiocache.js');
+
+test('isi cache dari info terbukti, lalu ambil tanpa resolve', async () => {
+  const payload = Buffer.alloc(100000, 7);
+  const srv = http.createServer((req, res) => { res.writeHead(200); res.end(payload); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const url = 'http://127.0.0.1:' + srv.address().port + '/a.webm';
+  cache.jadwalkanIsi({ videoId: 'ABCDEFGHIJK', url, ext: 'webm', size: payload.length, headers: {} });
+  let entri = null;
+  for (let i = 0; i < 50 && !entri; i++) {
+    await new Promise((r) => setTimeout(r, 100));
+    entri = cache.ambil('ABCDEFGHIJK');
+  }
+  srv.close();
+  assert.ok(entri, 'entri cache terisi');
+  assert.equal(entri.size, payload.length);
+  assert.equal(cache.statistik().lagu, 1);
+  assert.equal(cache.ambil('ZZZZZZZZZZZ'), null);
+});

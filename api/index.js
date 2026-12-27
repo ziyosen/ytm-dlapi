@@ -104,7 +104,7 @@ app.get('/', (req, res) => {
 /* Health check ringan (tanpa resolve lagu) untuk cek deploy/rotasi */
 app.get('/health', (req, res) => {
     const { sisaCooldown } = require('./ytdlp.js');
-    res.status(200).json({ ok: true, cooldownBotCheckDetik: sisaCooldown(), uptimeDetik: Math.floor(process.uptime()) });
+    res.status(200).json({ ok: true, cooldownBotCheckDetik: sisaCooldown(), uptimeDetik: Math.floor(process.uptime()), cacheAudio: require('./audiocache.js').statistik() });
 });
 
 /* --------------------------------- Routes -------------------------------- */

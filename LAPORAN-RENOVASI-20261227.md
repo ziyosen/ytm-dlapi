@@ -170,3 +170,21 @@ Menunggu gas Bos untuk deploy Railway.
   (1,96 dtk), stream lagu 1 dingin 206 262.144 byte (8,34 dtk),
   prepare lagu 2 200 (6,53 dtk), stream lagu 2 206 (1,55 dtk),
   cooldown 0. Zona/Animeku tidak disentuh, tanpa cookie Bos.
+
+## Cache audio 27 Des 2026 19:14 WIB (gas Bos)
+- Bos: "Perlu cacghe kayaknya" setelah pesan menunggu cooldown 91 dtk.
+- Cache file audio ephemeral baru (`api/audiocache.js`): disk container
+  (/tmp, hilang saat redeploy), LRU total maks 512 MB, per lagu maks
+  25 MB, TTL 12 jam (atur via AUDIO_CACHE_*). Isi hanya dari lagu yang
+  terbukti bisa diputar/di-prepare, pengisian latar satu per satu
+  dedupe. Putar ulang dilayani dari file lokal Range 206
+  (`X-Sumber: cache-audio`) tanpa resolve YouTube, kebal cooldown.
+  Prepare lagu ter-cache langsung ok tanpa resolve.
+- Prewarm Pilihan cepat: pencarian "lagu indonesia populer" memicu
+  pemanasan 6 lagu pertama bertahap jeda 15 dtk, berhenti hormat
+  cooldown bot-check, bukan burst.
+- /health kini melaporkan statistik cacheAudio.
+- Tes lokal: unit 7/7 (termasuk isi+ambil cache), /health 200 +
+  statistik cache, search Hindia 200. Stream dingin lokal 502 dalam
+  7,4 dtk (IP mesin Keira tanpa PO provider lokal; bukan bug cache —
+  di Railway PO provider jalan). Bukti cache publik menyusul deploy.
