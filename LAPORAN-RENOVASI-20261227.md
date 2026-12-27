@@ -207,3 +207,9 @@ Menunggu gas Bos untuk deploy Railway.
   cookie kena bot-check; fallback tanpa cookie tetap jalan.
   /health melaporkan cookieOpsionalSiap (boolean saja). Belum ada
   cookie terpasang; parent memandu jalur aman terpisah bila perlu.
+- Koreksi isi cache: fetch isi terpisah berulang kena 403 googlevideo
+  dan unduh yt-dlp memicu cooldown; diganti tee-cache — byte yang
+  mengalir ke pendengar disalin ke file pada offset-nya, cakupan utuh
+  menjadi cache, tanpa fetch upstream tambahan. Prewarm kini hanya
+  menghangatkan cache URL. Cookie opsional tetap siap (belum terpasang,
+  cookieOpsionalSiap:false, tanpa cookie stream tetap bunyi).

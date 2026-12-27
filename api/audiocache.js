@@ -183,8 +183,9 @@ function prewarm(videoIds, jedaMs) {
             if (ambil(id)) continue;
             if (sisaCooldown() > 0) break; // jangan tembak saat cooldown
             try {
-                const info = await infoLagu(id, false, '');
-                jadwalkanIsi(info);
+                // Hangatkan cache URL saja; file audio terisi lewat
+                // tee-cache saat lagu benar-benar diputar.
+                await infoLagu(id, false, '');
             } catch (e) { break; } // bot-check/gagal: berhenti, bukan burst
             await new Promise((r) => setTimeout(r, jedaMs || 15000));
         }
@@ -197,4 +198,45 @@ function statistik() {
     return { lagu: indeks.size, byte: totalByte, maksByte: MAKS_TOTAL, maksPerLaguByte: MAKS_PER_LAGU, ttlJam: TTL_MS / 3600000 };
 }
 
-module.exports = { ambil, jadwalkanIsi, prewarm, statistik, _indeks: indeks };
+/* Tee-cache: byte yang mengalir ke pendengar ditulis ke file .part pada
+   offset-nya; bila cakupan segmen utuh, file jadi cache. Tanpa fetch
+   upstream tambahan (fetch isi terpisah kena 403 googlevideo). */
+const cakupan = new Map(); // videoId -> {total, ext, segmen:[[a,b]], file}
+function catatSegmen(videoId, total, ext, mulai, akhir) {
+    if (!ID_VALID.test(videoId) || !total || total > MAKS_PER_LAGU) return null;
+    if (!pastikanDir() || ambil(videoId)) return null;
+    let c = cakupan.get(videoId);
+    if (!c || c.total !== total) {
+        c = { total, ext: EXT_VALID.test(ext || '') ? ext : 'webm', segmen: [],
+              file: path.join(DIR, videoId + '.part') };
+        cakupan.set(videoId, c);
+    }
+    return {
+        file: c.file,
+        selesai: function () {
+            c.segmen.push([mulai, akhir]);
+            c.segmen.sort((a, b) => a[0] - b[0]);
+            let sampai = -1;
+            for (const [a, b] of c.segmen) {
+                if (a > sampai + 1) break;
+                sampai = Math.max(sampai, b);
+            }
+            if (sampai >= c.total - 1) {
+                const tujuan = path.join(DIR, videoId + '.' + c.ext);
+                try {
+                    const st = fs.statSync(c.file);
+                    if (st.size !== c.total) return;
+                    fs.renameSync(c.file, tujuan);
+                    const lama = indeks.get(videoId);
+                    if (lama) totalByte -= lama.size;
+                    indeks.delete(videoId);
+                    indeks.set(videoId, { file: tujuan, size: c.total, ext: c.ext, at: Date.now() });
+                    totalByte += c.total;
+                    cakupan.delete(videoId);
+                    eviksi();
+                } catch (e) { /* abaikan */ }
+            }
+        }
+    };
+}
+module.exports = { ambil, jadwalkanIsi, prewarm, statistik, catatSegmen, _indeks: indeks };

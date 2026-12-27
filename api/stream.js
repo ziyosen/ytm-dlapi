@@ -16,6 +16,7 @@ const { Readable } = require('stream');
 const { infoLagu, lupakan } = require('./ytdlp.js');
 const { parseRange } = require('./range.js');
 const fs = require('fs');
+const { Transform } = require('stream');
 const audioCache = require('./audiocache.js');
 const TIPE = { m4a: 'audio/mp4', mp4: 'audio/mp4', webm: 'audio/webm', opus: 'audio/ogg', ogg: 'audio/ogg', mp3: 'audio/mpeg' };
 
@@ -97,9 +98,7 @@ router.get('/song/:videoId', async function (req, res) {
         if (!upstream.ok && upstream.status !== 206) {
             return res.status(502).json({ error: 'Server audio YouTube menolak (HTTP ' + upstream.status + ')' });
         }
-        // Terbukti bisa diputar: isi cache audio di latar belakang
-        // supaya putar ulang tidak perlu resolve YouTube lagi.
-        audioCache.jadwalkanIsi(info);
+        // Tee-cache disiapkan di bawah saat byte mengalir ke pendengar.
 
         let total = totalUkuran;
         const cr = upstream.headers.get('content-range');
@@ -123,6 +122,17 @@ router.get('/song/:videoId', async function (req, res) {
         }
 
         const body = Readable.fromWeb(upstream.body);
+        // Tee: salin byte yang diputar ke file cache pada offset-nya.
+        const tee = total > 0 ? audioCache.catatSegmen(videoId, total, info.ext, mulai, akhir) : null;
+        let aliran = body;
+        if (tee) {
+            const penulis = fs.createWriteStream(tee.file, { flags: 'r+', start: mulai });
+            penulis.on('error', function () {});
+            aliran = body.pipe(new Transform({
+                transform: function (chunk, enc, cb) { penulis.write(chunk); cb(null, chunk); },
+                flush: function (cb) { penulis.end(function () { tee.selesai(); cb(); }); }
+            }));
+        }
         let selesai = false;
         function tutupRapi() {
             if (selesai) return;
@@ -133,7 +143,7 @@ router.get('/song/:videoId', async function (req, res) {
         req.on('close', tutupRapi);
         body.on('error', tutupRapi);
         res.on('finish', function () { selesai = true; });
-        body.pipe(res);
+        aliran.pipe(res);
     } catch (err) {
         if (!res.headersSent) return balasErrorResolve(res, err);
         try { res.end(); } catch (e) { /* diabaikan */ }
@@ -153,7 +163,6 @@ router.get('/prepare/:videoId', async function (req, res) {
     }
     try {
         const info = await infoLagu(videoId, false, '');
-        audioCache.jadwalkanIsi(info);
         res.status(200).json({ ok: true, videoId: videoId, title: info.title });
     } catch (err) {
         if (err && (err.code === 'BOT_CHECK_COOLDOWN' || err.code === 'QUEUE_FULL')) {
