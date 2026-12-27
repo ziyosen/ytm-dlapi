@@ -18,6 +18,7 @@ const express = require('express');
 const fs = require('fs');
 const { Readable, Transform } = require('stream');
 const { infoLagu, lupakan } = require('./ytdlp.js');
+const { infoVisionos, lupakanVisionos } = require('./visionos.js');
 const { parseRange } = require('./range.js');
 const audioCache = require('./audiocache.js');
 const TIPE = { m4a: 'audio/mp4', mp4: 'audio/mp4', webm: 'audio/webm', opus: 'audio/ogg', ogg: 'audio/ogg', mp3: 'audio/mpeg' };
@@ -66,7 +67,19 @@ router.get('/song/:videoId', async function (req, res) {
     const dariCache = audioCache.ambil(videoId);
     if (dariCache) return layaniCache(req, res, dariCache);
     try {
-        let info = await infoLagu(videoId, false, '');
+        /* VISIONOS dulu (URL langsung, main sampai habis); yt-dlp
+           mweb+PO token sebagai fallback bila InnerTube menolak. */
+        let info = null;
+        let sumberResolve = 'visionos';
+        try {
+            info = await infoVisionos(videoId);
+            console.log('resolve ok', videoId, 'client=visionos-innertube');
+        } catch (e) {
+            console.warn('resolve gagal', videoId, 'client=visionos-innertube',
+                String(e && e.message || e).slice(0, 140));
+            info = await infoLagu(videoId, false, '');
+            sumberResolve = 'ytdlp';
+        }
         const totalUkuran = info.size || 0;
         const r = parseRange(req.headers.range || '', totalUkuran, UKURAN_SEG) ||
             { mulai: 0, akhir: UKURAN_SEG - 1 };
@@ -85,9 +98,15 @@ router.get('/song/:videoId', async function (req, res) {
         if (upstream.status === 403 || upstream.status === 401) {
             /* URL ditolak: resolve ulang paksa satu kali, client sama.
                Bukan android_vr, bukan burst. */
-            lupakan(videoId, '');
             try {
-                const infoBaru = await infoLagu(videoId, true, '');
+                let infoBaru;
+                if (sumberResolve === 'visionos') {
+                    lupakanVisionos(videoId);
+                    infoBaru = await infoVisionos(videoId);
+                } else {
+                    lupakan(videoId, '');
+                    infoBaru = await infoLagu(videoId, true, '');
+                }
                 const upBaru = await ambil(infoBaru);
                 if (upBaru.ok || upBaru.status === 206) { info = infoBaru; upstream = upBaru; }
             } catch (e) {
