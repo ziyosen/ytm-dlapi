@@ -328,3 +328,32 @@ Menunggu gas Bos untuk deploy Railway.
   BotGuard/PO token dan URL googlevideo terikat IP resolver;
   cache perangkat menolong putar ulang + lagu berikutnya yang
   sudah terisi, lagu dingin pertama tetap lewat server.
+
+## SABR hybrid + audit aeri + rancangan login (27 Des 2026 malam)
+
+- Plugin yt-dlp-sabr-googlevideo 0.1.0 (MIT; YouTube.js/BgUtils/googlevideo MIT),
+  Deno tanpa network permission, relay HTTPS allowlist YouTube/BotGuard.
+  Container node:24-trixie-slim + Python 3.13 venv + Deno, commit d032854.
+- Urutan unduh utuh: HTTPS tanpa cookie -> mweb/web_music PO token -> SABR
+  (PO token terikat video) -> cookie cadangan -> circuit breaker bertingkat
+  90d/5m/15m/30m, bot-check langsung berhenti (tidak bakar IP).
+- Uji A/B SABR_PRIORITAS=1: health sabrSiap:true, segmen awal lagu dingin
+  206 5,46 dtk, segmen 2 MiB memicu unduh SABR lalu bot-check 429
+  (player WEB ditolak IP Railway; SABR tidak menolong bila player request
+  ditolak). SABR_PRIORITAS dimatikan, redeploy fallback sukses,
+  home/search/radio 200, cooldown 0. SABR belum terbukti mengalir utuh.
+- Audit ziyosen/aeri (GPL-3.0, pola saja): visionOS dulu, signed-in
+  Premium web/TV, Safari HLS backup sesudah bot-check, yt-dlp terakhir,
+  negative-cache penolakan per sumber, cache audio opt-in lagu utuh LRU,
+  prefetch staged gapless/crossfade. Layak web: urutan sumber, refusals,
+  cache perangkat, prefetch, EQ/normalisasi WebAudio, lirik. Mentok:
+  rodio/egui native, tray, AirPlay/Chromecast native, sumber lossless lokal.
+- Login opsional pengguna sendiri (rancangan, belum dibangun): tanpa login
+  tetap putar. Login hanya untuk library/rekomendasi/Premium pengguna itu.
+  Jangan minta password/cookie lewat chat; jangan cookie Bos bersama.
+  Jalur aman: OAuth/device-code resmi bila tersedia untuk scope yang sah,
+  atau sesi per pengguna terenkripsi di perangkat (IndexedDB) yang tidak
+  dikirim ke server bersama; server hanya menerima token sesi Zeinth
+  berumur pendek. Risiko: akun pengguna bisa dibatasi YouTube, sesi bocor
+  = akun diambil alih, ToS. Perlu persetujuan eksplisit per pengguna,
+  tombol putus sesi/hapus data, dan audit sebelum dibangun.
