@@ -8,6 +8,7 @@ const path = require('path');
 
 process.env.AUDIO_CACHE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'zeinth-cache-test-'));
 process.env.AUDIO_CACHE_MAX_MB = '1';
+process.env.AUDIO_CACHE_FILL_DELAY_MS = '0';
 const cache = require('../api/audiocache.js');
 
 test('isi cache dari info terbukti, lalu ambil tanpa resolve', async () => {

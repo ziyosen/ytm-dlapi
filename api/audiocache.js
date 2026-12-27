@@ -11,7 +11,7 @@ const { Readable } = require('stream');
 
 function angkaEnv(nama, bawaan) {
     const n = parseInt(process.env[nama] || '', 10);
-    return Number.isFinite(n) && n > 0 ? n : bawaan;
+    return Number.isFinite(n) && n >= 0 ? n : bawaan;
 }
 const DIR = process.env.AUDIO_CACHE_DIR || path.join(os.tmpdir(), 'zeinth-audio-cache');
 const MAKS_TOTAL = angkaEnv('AUDIO_CACHE_MAX_MB', 512) * 1024 * 1024;
@@ -100,7 +100,7 @@ async function prosesAntreIsi() {
         const info = antreIsi.shift();
         // Jeda dulu: fetch isi paralel dengan stream yang sedang diputar
         // kena 403 googlevideo (terbukti di log Railway 27 Des 2026).
-        await new Promise((r) => setTimeout(r, 12000));
+        await new Promise((r) => setTimeout(r, angkaEnv('AUDIO_CACHE_FILL_DELAY_MS', 12000)));
         try { await isiSatu(info); } catch (e) {
             console.warn('cache audio gagal isi', info.videoId, String(e && e.message || e).slice(0, 120));
             await new Promise((r) => setTimeout(r, 20000));
