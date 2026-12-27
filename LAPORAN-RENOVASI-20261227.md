@@ -414,3 +414,36 @@ Menunggu gas Bos untuk deploy Railway.
 - ytmusicapi 1.12.5 (MIT) di venv container; TIDAK mengambil stream audio.
 - UI: pencarian meta-dulu, section beranda meta, panel Lirik di Now Playing.
 - Bahasa 'id' tidak didukung ytmusicapi; dipakai en + lokasi ID.
+
+## Failover dua backend Railway -> Altare (27 Des 2026 22:37 WIB, gas Bos)
+- Logika di frontend VM (`frontend-vm/server.js`): Railway utama, Altare
+  cadangan (`ZEINTH_API_ALT`). Stream/prepare/direct kena 429 bot-check,
+  502/503/504, timeout, atau jaringan putus -> otomatis pindah backend
+  berikutnya untuk request yang sama. Dua-duanya 429 -> balas jeda
+  terpanjang, berhenti, tidak bakar IP.
+- Sticky per lagu: backend yang berhasil diingat 72 jam, segmen berikut
+  langsung ke backend sama (cache audionya di sana). Circuit breaker
+  proxy: backend 429 di-skip selama Retry-After. Health gabungan
+  melaporkan dua backend + `failoverSiap`. Header `x-zeinth-backend` /
+  `x-zeinth-failover` untuk bukti jalur. Cookie Bos tidak lewat proxy
+  (hanya Range/Accept/UA diteruskan) dan tidak disalin ke Altare.
+- Tes unit mock `test/failover.test.js` 4/4: 429->206 Altare, sticky
+  tanpa menembak Railway, dua-duanya 429 jeda terpanjang, health gabungan.
+- Frontend failover terdeploy di VM yeyy :3005 (backup server.js lama),
+  health publik 200, `failoverSiap:false` karena URL Altare belum ada.
+- Uji failover di VM (primary mock 429 -> cadangan Railway asli): jalur
+  pindah terbukti (`x-zeinth-failover: 1`), tetapi Railway asli saat itu
+  kena bot-check sungguhan 429 dalam ~7 detik, cooldown naik 297 detik
+  level 1. Berhenti menembak IP. Lagu dingin belum terbukti bunyi malam ini.
+- Paket backend Altare siap: `altare/install.sh` +
+  `altare/supervisor-zeinth.sh` (backend :3006 tanpa cookie/SABR,
+  frontend :3005 lokal failover, quick tunnel backend).
+- BLOKIR: SSH Altare `us-pdx03.altare.global:25645` connection refused
+  dari VM yeyy (22:37-22:45 WIB), direct dari mesin Keira reset proxy.
+  Backend Altare BELUM terdeploy dan failover Altare asli BELUM terbukti.
+  Perlu Bos cek console Altare: sandbox nyala, SSH port, lalu supervisor
+  `nohup /opt/zain/supervisor.sh &` bila proses mati. Sesudah SSH hidup:
+  deploy paket, ambil URL quick tunnel / hostname named tunnel
+  `music-alt` -> localhost:3006, set `ZEINTH_API_ALT` di frontend VM
+  (dan muse saat handover), uji satu lagu dingin + failover paksa.
+- Zona/Animeku tidak disentuh, publik keduanya 200.
