@@ -208,7 +208,7 @@ function pastikan(videoId, pengunduh) {
    hormat cooldown bot-check. Dipakai untuk Pilihan cepat halaman depan. */
 let prewarmJalan = false;
 function prewarm(videoIds, jedaMs) {
-    const ids = (videoIds || []).filter((id) => ID_VALID.test(id || '')).slice(0, 4);
+    const ids = (videoIds || []).filter((id) => ID_VALID.test(id || '')).slice(0, 2);
     if (!ids.length || prewarmJalan) return;
     prewarmJalan = true;
     (async function () {
@@ -219,7 +219,7 @@ function prewarm(videoIds, jedaMs) {
             try {
                 await pastikan(id, unduhAudio);
             } catch (e) { break; } // bot-check/gagal: berhenti, bukan burst
-            await new Promise((r) => setTimeout(r, jedaMs || 15000));
+            await new Promise((r) => setTimeout(r, jedaMs || 30000));
         }
         prewarmJalan = false;
     })().catch(function () { prewarmJalan = false; });

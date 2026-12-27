@@ -404,10 +404,21 @@ function unduhAudio(videoId, basisPath) {
 async function unduhAudioInti(videoId, basisPath) {
     if (Date.now() < cooldownSampai) throw errorCooldown();
     const clientUtama = process.env.YTDLP_PLAYER_CLIENTS || 'mweb,web_music';
-    const format = process.env.YTDLP_FORMAT || 'bestaudio[ext=webm][protocol=https]/bestaudio[protocol=https]/best[protocol=https]';
-    const urutanCookie = cookiesFile() ? [true, false] : [false];
+    const formatUtama = process.env.YTDLP_FORMAT || 'bestaudio[ext=webm][protocol=https]/bestaudio[protocol=https]/best[protocol=https]';
+    /* Varian terukur, berhenti di yang pertama berhasil:
+       1) cookie + client utama + webm (jalur yang terbukti resolve)
+       2) cookie + android_vr + audio apa pun (fingerprint berbeda)
+       3) tanpa cookie + client utama + PO token */
+    const varian = cookiesFile()
+        ? [
+            { pakaiCookie: true, client: clientUtama, format: formatUtama },
+            { pakaiCookie: true, client: 'android_vr', format: 'bestaudio[protocol=https]/best[protocol=https]' },
+            { pakaiCookie: false, client: clientUtama, format: formatUtama }
+        ]
+        : [{ pakaiCookie: false, client: clientUtama, format: formatUtama }];
     let galatTerakhir = null;
-    for (const pakaiCookie of urutanCookie) {
+    for (const v of varian) {
+        const pakaiCookie = v.pakaiCookie;
         // Bersihkan sisa percobaan sebelumnya (file utuh/.part).
         try {
             const dir = path.dirname(basisPath);
@@ -418,7 +429,7 @@ async function unduhAudioInti(videoId, basisPath) {
         } catch (e) { /* abaikan */ }
         try {
             const out = await jalankan([
-                '-f', format,
+                '-f', v.format,
                 '--http-chunk-size', '1M',
                 '--concurrent-fragments', '1',
                 '--max-filesize', '25M',
@@ -426,7 +437,7 @@ async function unduhAudioInti(videoId, basisPath) {
                 '-o', basisPath + '.%(ext)s',
                 '--print', 'after_move:filepath'
             ].concat(argsDasar(pakaiCookie), [
-                '--extractor-args', 'youtube:player_client=' + clientUtama + ';fetch_pot=always',
+                '--extractor-args', 'youtube:player_client=' + v.client + ';fetch_pot=always',
                 'https://www.youtube.com/watch?v=' + videoId
             ]), 180000);
             const file = out.split('\n').filter(Boolean).pop();
@@ -436,7 +447,9 @@ async function unduhAudioInti(videoId, basisPath) {
             return { file: file, size: st.size, ext: path.extname(file).slice(1).toLowerCase() || 'webm' };
         } catch (e) {
             galatTerakhir = e;
-            // Hanya lanjut ke percobaan tanpa cookie bila kegagalan
+            console.warn('unduh audio gagal', videoId, 'cookie=' + pakaiCookie,
+                'client=' + v.client, String(e && e.message || e).slice(0, 160));
+            // Hanya lanjut ke varian berikutnya bila kegagalan
             // memang soal akses (bot-check/403), bukan galat lain.
             if (!iniBotCheck(e && e.message) && !/HTTP Error 403|403 Forbidden/i.test(String(e && e.message || ''))) break;
         }
