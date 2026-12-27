@@ -260,3 +260,33 @@ Menunggu gas Bos untuk deploy Railway.
   Cache ephemeral hilang saat redeploy.
 - Sisa risiko: resolve dingin bisa ~7 dtk+, IP Railway bisa kena
   bot-check lagi; tes HP Bos tetap penentu rasa playback.
+
+## Background playback + cache hangat + resolve browser tahap 1 (27 Des 2026 20:52-20:57 WIB)
+
+- Background playback: Media Session lengkap (metadata, playbackState,
+  positionState, play/pause/next/prev/seekbackward/seekforward/seekto/
+  stop), visibilitychange tidak pause, PWA manifest + service worker
+  shell saja (API/stream selalu jaringan). Batas: layar mati/tab
+  background tergantung HP+browser; browser ditutup total tetap
+  menghentikan pemutaran web. Tes HP Bos penentu.
+- Cache jangan dingin: TTL file audio 12 jam -> 72 jam + TTL geser
+  saat diputar, LRU tetap 512 MB; search/koleksi 10 -> 30 menit;
+  penghangat berkala 20 menit (awal 90 dtk setelah boot) refresh
+  resolve Pilihan cepat maks 4 lagu jeda 45 dtk, hormat cooldown,
+  resolve di-refresh sebelum kedaluwarsa (umur >30 dari TTL 45 mnt,
+  gagal refresh pakai cache lama). Tanpa volume persisten berbayar:
+  cache ephemeral hilang saat redeploy, itu batas jujurnya.
+- Rombak arsitektur tahap 1 (gas Bos 20:57): mode ?direct=1 kini
+  mencoba resolve InnerTube VISIONOS langsung dari browser pengguna
+  (IP HP, pola limusic/Metrolist, tanpa cookie), gagal/CORS ->
+  fallback /api/stream/direct lalu server/cache otomatis. Audit
+  youtubei.js: lisensi MIT, jalan di browser, tetapi dokumentasi
+  resminya menyatakan browser usage harus proxy lewat server sendiri
+  (CORS), jadi bundle besar belum dipasang sebelum bukti HP Bos.
+  Signature/n/BotGuard/PO token penuh di browser belum terbukti.
+- Bukti publik sebelum tahap browser: home 200 1,13 dtk, search
+  Hindia 200 2,07 dtk, health ttlJam 72 prewarmBerkalaMenit 20
+  cooldown 0; lagu everything u are segmen 0-3 stream 206 (dingin
+  10,12 dtk), segmen 4-14 cache-audio 206, cache 1 lagu 3.861.386
+  byte, replay cache-audio 206 1,14 dtk. Commit background/cache
+  445a4d9.
