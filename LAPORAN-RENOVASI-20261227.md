@@ -235,3 +235,28 @@ Menunggu gas Bos untuk deploy Railway.
   karena varian gagal duluan), segmen 2-4 cache-audio 206,
   putar ulang 1,08 dtk, seek 1,33 dtk, home/search/Mix 200
   (Mix 25 lagu), cooldown 0. Delay dingin lagu baru tetap risiko.
+
+## Perbaikan skip + uji jalur langsung (27 Des 2026 ~20:42-20:52 WIB)
+
+- Bug skip sendiri: retryUsed sekali pakai per lagu, error kedua di
+  lagu yang sama langsung skip; ended palsu aliran terpotong ikut
+  nextTrack. Diperbaiki: error/ended-palsu retry lagu sama dari
+  posisi terakhir maks 3x (jeda 2/5/10 dtk, cooldown dihormati),
+  lalu berhenti jelas, tidak auto-skip. Commit 0fc1b66.
+- Segmen 403 sesudah 1 MiB: fallback unduh utuh sekali ke cache
+  (dedupe, kegagalan ditahan 5 menit/lagu). VisionOS negative-cache
+  10 menit saat bot-check supaya tidak menambah delay tiap lagu.
+- Uji jalur langsung (gas Bos 20:44): endpoint /api/stream/direct
+  resolve saja, cookie tidak ke browser. Terbukti URL googlevideo
+  terikat IP server (param ip): dari IP lain 403 semua segmen
+  (0, 1 MiB, 2 MiB, 3 MiB). CORS bukan penghalang utama elemen
+  audio; ikatan IP yang menolak. Karena itu direct opt-in
+  ?direct=1 saja, default server, fallback otomatis. Commit
+  f8edc02 + e8690db.
+- Bukti publik sesudah deploy: home 200 ~1,0 dtk, search Hindia
+  200, Mix 200, health cooldown 0. Lagu Zq1Jg0H5fzc 15/15 segmen
+  206 utuh (termasuk lewat 1 MiB, ~1,1-1,6 dtk/segmen hangat),
+  tee-cache terisi 3.861.386 byte, replay cache-audio 206 ~1 dtk.
+  Cache ephemeral hilang saat redeploy.
+- Sisa risiko: resolve dingin bisa ~7 dtk+, IP Railway bisa kena
+  bot-check lagi; tes HP Bos tetap penentu rasa playback.
