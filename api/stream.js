@@ -27,9 +27,10 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
 /* PENTING: UA ini HARUS sama dengan yang dipakai yt-dlp saat mengambil URL.
    Kalau berbeda, googlevideo menjawab 403. */
 
-/* Ukuran segmen per request: 12 MB. Browser <audio> meminta segmen
-   berikutnya (Range) otomatis, jadi lagu sepanjang apa pun tetap utuh. */
-const UKURAN_SEG = 12 * 1024 * 1024;
+/* Ukuran segmen per request: 1 MB. Range besar ke googlevideo kena
+   403 (terbukti 27 Des 2026); browser <audio> meminta segmen
+   berikutnya otomatis, jadi lagu sepanjang apa pun tetap utuh. */
+const UKURAN_SEG = 1024 * 1024;
 
 function balasErrorResolve(res, err) {
     if (err && (err.code === 'BOT_CHECK_COOLDOWN' || err.code === 'QUEUE_FULL')) {
