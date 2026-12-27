@@ -201,7 +201,7 @@ const inflight = new Map();
 /* Konkurensi terbatas (bukan 1 global): default 2 resolve bersamaan,
    antrean maks 24. Di atas itu balas QUEUE_FULL (429) supaya server
    tidak menumpuk proses yt-dlp saat ramai. Atur via RESOLVE_CONCURRENCY. */
-const MAKS_SLOT = Math.max(1, Math.min(8, parseInt(process.env.RESOLVE_CONCURRENCY || '2', 10) || 2));
+const MAKS_SLOT = Math.max(1, Math.min(8, parseInt(process.env.RESOLVE_CONCURRENCY || '1', 10) || 1));
 const MAKS_ANTRE = 24;
 let slotDipakai = 0;
 const antreSlot = [];
@@ -405,17 +405,25 @@ async function unduhAudioInti(videoId, basisPath) {
     if (Date.now() < cooldownSampai) throw errorCooldown();
     const clientUtama = process.env.YTDLP_PLAYER_CLIENTS || 'mweb,web_music';
     const formatUtama = process.env.YTDLP_FORMAT || 'bestaudio[ext=webm][protocol=https]/bestaudio[protocol=https]/best[protocol=https]';
-    /* Varian terukur, berhenti di yang pertama berhasil:
-       1) cookie + client utama + webm (jalur yang terbukti resolve)
-       2) cookie + android_vr + audio apa pun (fingerprint berbeda)
-       3) tanpa cookie + client utama + PO token */
+    /* Varian terukur, berhenti di yang pertama berhasil. Referensi
+       PO Token Guide yt-dlp (dicek 27 Des 2026): client paksa lama bisa
+       usang; default yt-dlp kini tv_samsung/visionos/web (dengan cookie
+       web_embedded/tv_samsung/web) dan mweb/web_music butuh GVS PO token.
+       1) cookie + client default yt-dlp + audio https
+       2) cookie + web_safari + HLS (jalur fragmen, bukan googlevideo https)
+       3) cookie + mweb,web_music + webm + PO token bgutil
+       4) tanpa cookie + client default */
     const varian = cookiesFile()
         ? [
+            { pakaiCookie: true, client: '', format: 'bestaudio[protocol=https]/best[protocol=https]' },
+            { pakaiCookie: true, client: 'web_safari', format: 'bestaudio[protocol*=m3u8]/best[protocol*=m3u8]' },
             { pakaiCookie: true, client: clientUtama, format: formatUtama },
-            { pakaiCookie: true, client: 'android_vr', format: 'bestaudio[protocol=https]/best[protocol=https]' },
-            { pakaiCookie: false, client: clientUtama, format: formatUtama }
+            { pakaiCookie: false, client: '', format: 'bestaudio[protocol=https]/best[protocol=https]' }
         ]
-        : [{ pakaiCookie: false, client: clientUtama, format: formatUtama }];
+        : [
+            { pakaiCookie: false, client: '', format: 'bestaudio[protocol=https]/best[protocol=https]' },
+            { pakaiCookie: false, client: clientUtama, format: formatUtama }
+        ];
     let galatTerakhir = null;
     for (const v of varian) {
         const pakaiCookie = v.pakaiCookie;
@@ -436,10 +444,9 @@ async function unduhAudioInti(videoId, basisPath) {
                 '--no-part',
                 '-o', basisPath + '.%(ext)s',
                 '--print', 'after_move:filepath'
-            ].concat(argsDasar(pakaiCookie), [
-                '--extractor-args', 'youtube:player_client=' + v.client + ';fetch_pot=always',
-                'https://www.youtube.com/watch?v=' + videoId
-            ]), 180000);
+            ].concat(argsDasar(pakaiCookie),
+                v.client ? ['--extractor-args', 'youtube:player_client=' + v.client + ';fetch_pot=always'] : [],
+                ['https://www.youtube.com/watch?v=' + videoId]), 180000);
             const file = out.split('\n').filter(Boolean).pop();
             if (!file || !fs.existsSync(file)) throw new Error('File hasil unduh tidak ditemukan');
             const st = fs.statSync(file);
@@ -451,7 +458,7 @@ async function unduhAudioInti(videoId, basisPath) {
                 'client=' + v.client, String(e && e.message || e).slice(0, 160));
             // Hanya lanjut ke varian berikutnya bila kegagalan
             // memang soal akses (bot-check/403), bukan galat lain.
-            if (!iniBotCheck(e && e.message) && !/HTTP Error 403|403 Forbidden/i.test(String(e && e.message || ''))) break;
+            if (!iniBotCheck(e && e.message) && !/HTTP Error 403|403 Forbidden|Requested format is not available|No video formats/i.test(String(e && e.message || ''))) break;
         }
     }
     if (iniBotCheck(galatTerakhir && galatTerakhir.message)) {
