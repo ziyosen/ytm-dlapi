@@ -245,6 +245,15 @@ function catatSegmen(videoId, total, ext, mulai, akhir) {
               file: path.join(DIR, videoId + '.part') };
         cakupan.set(videoId, c);
     }
+    // File harus ada sebelum dibuka 'r+' di stream.js; buat sparse
+    // sebesar total supaya tulis per offset tidak gagal diam-diam.
+    try {
+        if (!fs.existsSync(c.file)) {
+            const fd = fs.openSync(c.file, 'w');
+            fs.ftruncateSync(fd, total);
+            fs.closeSync(fd);
+        }
+    } catch (e) { return null; }
     return {
         file: c.file,
         selesai: function () {
