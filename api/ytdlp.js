@@ -383,39 +383,5 @@ function infoLagu(videoId, paksa, client) {
     return resolveSekali(videoId, paksa, client);
 }
 
-/* Unduh file audio utuh untuk cache (yt-dlp sendiri yang mengunduh:
-   fetch manual ke googlevideo kena 403/throttle, terbukti 27 Des 2026).
-   Hormat slot konkurensi + cooldown yang sama, cookie hanya bila
-   bot-check tanpa cookie. Mengembalikan path file hasil unduhan. */
-async function unduhAudio(videoId, dirTujuan) {
-    return denganSlot(async function () {
-        if (Date.now() < cooldownSampai) throw errorCooldown();
-        const clientUtama = process.env.YTDLP_PLAYER_CLIENTS || 'mweb,web_music';
-        const clientFallback = process.env.YTDLP_FALLBACK_CLIENT || 'android_vr';
-        async function coba(clientCoba, pakaiCookie) {
-            const out = await jalankan([
-                '-f', process.env.YTDLP_FORMAT || 'bestaudio[ext=webm][protocol=https]/bestaudio[protocol=https]/best[protocol=https]',
-                '--no-playlist', '--print', 'after_move:filepath',
-                '-o', dirTujuan + '/' + videoId + '.%(ext)s'
-            ].concat(argsDasar(pakaiCookie), [
-                '--extractor-args', 'youtube:player_client=' + clientCoba + ';fetch_pot=always',
-                'https://www.youtube.com/watch?v=' + videoId
-            ]), 240000);
-            return out.split('\n').filter(Boolean).pop();
-        }
-        try { return await coba(clientUtama, false); } catch (e1) {
-            if (iniBotCheck(e1 && e1.message) && cookiesFile()) {
-                try { return await coba(clientUtama, true); } catch (eC) { /* lanjut */ }
-            }
-            try { return await coba(clientFallback, false); } catch (e2) {
-                if (iniBotCheck(e1 && e1.message) || iniBotCheck(e2 && e2.message)) {
-                    cooldownSampai = Date.now() + COOLDOWN_MS;
-                    throw errorCooldown();
-                }
-                throw e2;
-            }
-        }
-    });
-}
 function cookieSiap() { try { return !!cookiesFile(); } catch (e) { return false; } }
-module.exports = { infoLagu: infoLagu, lupakan: lupakan, dapatkanBinary: dapatkanBinary, infoLaguBalap: infoLaguBalap, sisaCooldown: sisaCooldown, cookieSiap: cookieSiap, unduhAudio: unduhAudio };
+module.exports = { infoLagu: infoLagu, lupakan: lupakan, dapatkanBinary: dapatkanBinary, infoLaguBalap: infoLaguBalap, sisaCooldown: sisaCooldown, cookieSiap: cookieSiap };
