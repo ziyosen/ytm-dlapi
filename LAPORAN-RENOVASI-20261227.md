@@ -213,3 +213,11 @@ Menunggu gas Bos untuk deploy Railway.
   menjadi cache, tanpa fetch upstream tambahan. Prewarm kini hanya
   menghangatkan cache URL. Cookie opsional tetap siap (belum terpasang,
   cookieOpsionalSiap:false, tanpa cookie stream tetap bunyi).
+- Verifikasi akhir 27 Des 2026 malam: cache-audio terbukti pada deploy
+  pertama (putar ulang 206 x-sumber cache-audio 1,21 dtk, seek cache
+  206, prewarm tumbuh 6 lagu). Setelah itu pengujian berulang
+  membakar IP Railway: upstream 403 setelah ~786 KB kumulatif dan
+  cooldown bot-check berulang, jadi tee-cache versi terakhir belum
+  terverifikasi utuh di publik. Berhenti menembak IP; cookie akun
+  khusus Bos (jalur aman terpisah) adalah langkah berikutnya bila
+  cache saja belum cukup. Commit terakhir a819f62.
