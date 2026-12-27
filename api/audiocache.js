@@ -115,55 +115,22 @@ async function prosesAntreIsi() {
 
 async function isiSatu(info) {
     if (!pastikanDir() || ambil(info.videoId)) return;
-    const ext = EXT_VALID.test(info.ext || '') ? info.ext : 'webm';
-    const tujuan = path.join(DIR, info.videoId + '.' + ext);
-    const sementara = tujuan + '.part';
-    try { fs.unlinkSync(sementara); } catch (e) { /* abaikan */ }
-    /* Unduh per potongan Range 1 MB: GET penuh googlevideo di-throttle
-       sampai pengisian cache tidak selesai-selesai (terbukti 27 Des 2026,
-       cache tetap 0 lagu setelah 2 menit). Potongan Range tidak kena. */
-    const POTONG = 256 * 1024;
-    let total = info.size || 0;
-    let tertulis = 0;
-    const out = fs.createWriteStream(sementara);
-    try {
-        while (!total || tertulis < total) {
-            const akhir = total ? Math.min(tertulis + POTONG, total) - 1 : tertulis + POTONG - 1;
-            const h = Object.assign({}, info.headers || {});
-            h.Range = 'bytes=' + tertulis + '-' + akhir;
-            const resp = await fetch(info.url, { headers: h, signal: AbortSignal.timeout(30000) });
-            if (!resp.ok && resp.status !== 206) throw new Error('upstream ' + resp.status);
-            const cr = resp.headers.get('content-range') || '';
-            const m = /\/(\d+)$/.exec(cr.trim());
-            if (m) total = parseInt(m[1], 10);
-            if (!resp.body) throw new Error('body kosong');
-            let potong = 0;
-            for await (const d of Readable.fromWeb(resp.body)) {
-                potong += d.length;
-                tertulis += d.length;
-                if (tertulis > MAKS_PER_LAGU) throw new Error('lewat batas per lagu');
-                if (!out.write(d)) await new Promise((r) => out.once('drain', r));
-            }
-            if (!potong) break;
-            if (resp.status === 200) break; // server abaikan Range: sudah utuh
-            if (!total) total = tertulis;
-        }
-    } catch (e) {
-        out.destroy();
-        try { fs.unlinkSync(sementara); } catch (err) { /* abaikan */ }
-        throw e;
-    }
-    await new Promise((r) => out.end(r));
-    if (!tertulis || (total && tertulis !== total)) {
-        try { fs.unlinkSync(sementara); } catch (e) { /* abaikan */ }
+    // Unduh lewat yt-dlp (fetch manual googlevideo kena 403/throttle).
+    const { unduhAudio } = require('./ytdlp.js');
+    const hasil = await unduhAudio(info.videoId, DIR);
+    const st = fs.statSync(hasil);
+    const ext = path.extname(hasil).slice(1).toLowerCase();
+    if (!st.size || st.size > MAKS_PER_LAGU || !EXT_VALID.test(ext)) {
+        try { fs.unlinkSync(hasil); } catch (e) { /* abaikan */ }
         return;
     }
-    fs.renameSync(sementara, tujuan);
+    const tujuan = path.join(DIR, info.videoId + '.' + ext);
+    if (hasil !== tujuan) fs.renameSync(hasil, tujuan);
     const lama = indeks.get(info.videoId);
     if (lama) totalByte -= lama.size;
     indeks.delete(info.videoId);
-    indeks.set(info.videoId, { file: tujuan, size: tertulis, ext, at: Date.now() });
-    totalByte += tertulis;
+    indeks.set(info.videoId, { file: tujuan, size: st.size, ext, at: Date.now() });
+    totalByte += st.size;
     eviksi();
 }
 
