@@ -17,7 +17,7 @@
 const express = require('express');
 const fs = require('fs');
 const { Readable, Transform } = require('stream');
-const { infoLagu, lupakan, unduhAudio } = require('./ytdlp.js');
+const { infoLagu, lupakan, unduhAudio, sisaCooldown } = require('./ytdlp.js');
 const { infoVisionos, lupakanVisionos } = require('./visionos.js');
 const { parseRange } = require('./range.js');
 const audioCache = require('./audiocache.js');
@@ -30,7 +30,20 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
    hanya untuk range terbatas / 1 MiB pertama (temuan limusic).
    256 KB per response, browser meminta berikutnya otomatis. */
 const UKURAN_SEG = 256 * 1024;
-const gagalUnduh = new Map();
+
+/* Isi cache penuh lagu aktif di latar belakang, dedupe + hormat
+   cooldown di audiocache.jadwalkanPastikan. Tidak pernah ditunggu
+   response seek/stream (itu akar seek 26 detik). */
+function jadwalIsiBackground(videoId, tundaMs) {
+    const jalan = function () {
+        if (sisaCooldown() > 0) return;
+        audioCache.jadwalkanPastikan(videoId, unduhAudio);
+    };
+    if (tundaMs > 0) {
+        const t = setTimeout(jalan, tundaMs);
+        if (t.unref) t.unref();
+    } else jalan();
+}
 
 function balasErrorResolve(res, err) {
     if (err && (err.code === 'BOT_CHECK_COOLDOWN' || err.code === 'QUEUE_FULL')) {
@@ -98,7 +111,8 @@ router.get('/song/:videoId', async function (req, res) {
         let upstream = await ambil(info);
         if (upstream.status === 403 || upstream.status === 401) {
             /* URL ditolak: resolve ulang paksa satu kali, client sama.
-               Bukan android_vr, bukan burst. */
+               Bukan android_vr, bukan burst. Range seek yang sama
+               (256 KB) langsung dilayani, tidak menunggu unduh utuh. */
             try {
                 let infoBaru;
                 if (sumberResolve === 'visionos') {
@@ -112,28 +126,45 @@ router.get('/song/:videoId', async function (req, res) {
                 if (upBaru.ok || upBaru.status === 206) { info = infoBaru; upstream = upBaru; }
             } catch (e) {
                 if (e && e.code === 'BOT_CHECK_COOLDOWN') throw e;
-                /* pertahankan upstream 403 untuk pesan error */
+                /* pertahankan upstream 403 untuk percobaan alternatif */
+            }
+        }
+        if (upstream.status === 403 || upstream.status === 401) {
+            /* Resolver ALTERNATIF satu kali untuk Range seek yang sama:
+               visionos <-> yt-dlp. Offset byte hanya sah bila format
+               sama (atau dari awal); format beda tidak dipakai untuk
+               seek tengah supaya posisi lagu tidak melompat salah. */
+            try {
+                const infoAlt = sumberResolve === 'visionos'
+                    ? await infoLagu(videoId, false, '')
+                    : await infoVisionos(videoId, { m4a: req.query.fmt === 'm4a', hemat: req.query.hemat === '1' });
+                if (mulai === 0 || (infoAlt.ext || '') === (info.ext || '')) {
+                    const upAlt = await ambil(infoAlt);
+                    if (upAlt.ok || upAlt.status === 206) {
+                        info = infoAlt; upstream = upAlt;
+                        sumberResolve = sumberResolve === 'visionos' ? 'ytdlp' : 'visionos';
+                        console.log('seek resolver alternatif ok', videoId, 'client=' + sumberResolve);
+                    }
+                }
+            } catch (e) {
+                if (e && e.code === 'BOT_CHECK_COOLDOWN') throw e;
+                /* tetap gagal cepat di bawah, bukan menunggu unduh utuh */
             }
         }
         if (!upstream.ok && upstream.status !== 206) {
-            /* Segmen sesudah 1 MiB pertama ditolak (URL client terbatas):
-               unduh utuh SEKALI ke cache lalu layani lokal. Dedupe di
-               audiocache.pastikan; kegagalan ditahan 5 menit per lagu
-               supaya permintaan segmen berikutnya tidak mengulang unduh. */
-            if (mulai > 0 && Date.now() >= (gagalUnduh.get(videoId) || 0)) {
-                try {
-                    const entri = await audioCache.pastikan(videoId, unduhAudio);
-                    console.log('fallback unduh-utuh ok', videoId, 'byte=' + entri.size);
-                    return layaniCache(req, res, entri);
-                } catch (e) {
-                    gagalUnduh.set(videoId, Date.now() + 5 * 60 * 1000);
-                    console.warn('fallback unduh-utuh gagal', videoId,
-                        String(e && e.message || e).slice(0, 140));
-                    if (e && e.code === 'BOT_CHECK_COOLDOWN') throw e;
-                }
-            }
+            /* Segmen ditolak: jadwalkan isi cache penuh di LATAR
+               BELAKANG (dedupe, hormat cooldown, gagal ditahan
+               5 menit) lalu balas CEPAT supaya player retry lagu
+               yang sama. Dulu di sini await unduh utuh: seek lagu
+               dingin terukur ~26 detik muter. */
+            jadwalIsiBackground(videoId, 0);
             return res.status(502).json({ error: 'Server audio YouTube menolak (HTTP ' + upstream.status + ')' });
         }
+        /* Lagu aktif mulai diisi cache sejak segmen awal berhasil:
+           tee-cache mencatat byte yang lewat, dan isi penuh
+           dijadwalkan background sesudah 20 detik (lagu terbukti
+           diputar, bukan sekadar diklik) tanpa menghalangi stream. */
+        if (mulai === 0) jadwalIsiBackground(videoId, 20000);
         let total = totalUkuran;
         const cr = upstream.headers.get('content-range');
         if (cr) {

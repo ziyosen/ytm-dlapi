@@ -357,3 +357,19 @@ Menunggu gas Bos untuk deploy Railway.
   berumur pendek. Risiko: akun pengguna bisa dibatasi YouTube, sesi bocor
   = akun diambil alih, ToS. Perlu persetujuan eksplisit per pengguna,
   tombol putus sesi/hapus data, dan audit sebelum dibangun.
+
+## Perbaikan seek simpel (27 Des 2026 21:50 WIB)
+
+- Akar: seek lagu belum ter-cache yang ditolak upstream menunggu
+  `await audioCache.pastikan(...)` unduh utuh (~26 detik muter).
+- Perbaikan: Range seek 256 KB langsung dilayani; 403/401 -> resolve
+  ulang client sama satu kali, lalu resolver alternatif
+  (visionos <-> yt-dlp) satu kali untuk Range yang sama (offset byte
+  hanya bila format sama / dari awal). Masih ditolak -> isi cache
+  penuh dijadwalkan LATAR BELAKANG (`jadwalkanPastikan`: dedupe,
+  hormat cooldown, gagal ditahan 5 menit) dan response balas cepat
+  502 supaya player retry lagu yang sama.
+- Lagu aktif: tee-cache sejak segmen awal + isi penuh background
+  dijadwalkan sesudah 20 detik segmen awal berhasil.
+- Bukti lokal: build UI lolos, unit 19/19 (2 tes baru: jadwal
+  background tidak menunggu unduh + dedupe, kegagalan ditahan).

@@ -207,6 +207,30 @@ function pastikan(videoId, pengunduh) {
     return p;
 }
 
+/* Isi cache penuh di LATAR BELAKANG (perbaikan seek 27 Des 2026):
+   response seek TIDAK PERNAH menunggu unduh utuh. Dedupe per lagu
+   lewat pastikan(), kegagalan ditahan 5 menit per lagu, dan tidak
+   mulai saat circuit breaker bot-check aktif (hormat cooldown). */
+const gagalPastikan = new Map();
+function jadwalkanPastikan(videoId, pengunduh) {
+    if (!ID_VALID.test(videoId || '') || ambil(videoId)) return false;
+    if (inflightPastikan.has(videoId)) return false;
+    if (Date.now() < (gagalPastikan.get(videoId) || 0)) return false;
+    try {
+        const { sisaCooldown } = require('./ytdlp.js');
+        if (sisaCooldown() > 0) return false;
+    } catch (e) { /* cooldown tidak terbaca: pengunduh tetap menjaga */ }
+    pastikan(videoId, pengunduh).then(function (entri) {
+        gagalPastikan.delete(videoId);
+        console.log('cache background ok', videoId, 'byte=' + entri.size);
+    }, function (e) {
+        gagalPastikan.set(videoId, Date.now() + 5 * 60 * 1000);
+        console.warn('cache background gagal', videoId,
+            String(e && e.message || e).slice(0, 140));
+    });
+    return true;
+}
+
 /* Prewarm bertahap: unduh utuh satu per satu dengan jeda, berhenti
    hormat cooldown bot-check. Dipakai untuk Pilihan cepat halaman depan. */
 let prewarmJalan = false;
@@ -285,4 +309,4 @@ function catatSegmen(videoId, total, ext, mulai, akhir) {
         }
     };
 }
-module.exports = { ambil, jadwalkanIsi, prewarm, statistik, catatSegmen, pastikan, pathUnduh, daftarkan, _indeks: indeks };
+module.exports = { ambil, jadwalkanIsi, prewarm, statistik, catatSegmen, pastikan, jadwalkanPastikan, pathUnduh, daftarkan, _indeks: indeks };
