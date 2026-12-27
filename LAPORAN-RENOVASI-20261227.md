@@ -91,3 +91,75 @@ Menunggu gas Bos untuk deploy Railway.
 3. Tes jalur nyata: buka domain, cari, klik, bunyi, seek, lagu
    berikutnya, di HP Bos. Ukur delay klik-ke-bunyi dingin vs cache.
 4. Pantau kredit Railway (egress $0,05/GB; CPU/RAM metered).
+
+## Deploy 27 Des 2026 malam (gas Bos 18:22 WIB)
+- Push GitHub main: commit d96e1e8c29810feb064b81f61cf66d3aa0c1cdba
+  (15 file teks; shots/*.png dan yarn.lock tidak ikut push snapshot).
+- Railway service terpisah: zeinth-music
+  (id 5e454bb6-ab9d-456f-9f44-50ab964d3006) di project zona-cinema,
+  zona-api/anime-api tidak disentuh. Domain:
+  https://zeinth-music-production.up.railway.app
+- Sempat 502 karena domain targetPort 3000 sedangkan Railway memberi
+  PORT 8080; diperbaiki dengan variabel PORT=3000 + redeploy.
+- Verifikasi publik: homepage 200 (1,20 dtk dari mesin Keira),
+  /health 200, search "Hindia" 200 dalam 2,04 dtk (cache 1,08 dtk,
+  baseline jaringan Keira ~1 dtk), cover googleusercontent 200.
+- Stream lagu nyata: 429 bot-check YouTube dari IP Railway
+  (8,27 dtk), cooldown 90 dtk bekerja; retry sekali setelah cooldown
+  habis tetap 429 (10,68 dtk). Link/mix ikut 429 selama cooldown.
+  Cookie/cache browser Bos tidak dipakai. Langkah berikutnya:
+  PO token provider / ganti player client / tunggu IP pulih —
+  keputusan Bos, jangan retry membabi buta.
+
+## Perbaikan bot-check + UI mobile 27 Des 2026 malam (gas Bos 18:28-18:30 WIB)
+- PO token provider bgutil 2.0.2 dipasang di container yang sama
+  (localhost 127.0.0.1:4416, tidak diekspos publik), plugin yt-dlp
+  via YTDLP_PLUGIN_DIRS. Tanpa cookie/cache browser Bos.
+- Client terukur satu per satu di Railway: default+tv 429 bot-check;
+  web_safari,mweb + fetch_pot=always resolve lolos tapi fetch
+  googlevideo 403 (format m4a); tv_samsung,visionos 403;
+  android_vr 429 bot-check. Kombinasi menang: client mweb,web_music
+  + fetch_pot=always + format bestaudio[ext=webm][protocol=https]
+  + http_headers persis yt-dlp saat fetch. Dikunci sebagai default
+  kode + variabel Railway YTDLP_PLAYER_CLIENTS/YTDLP_FORMAT.
+- Bukti publik final (commit ae9ac44, deploy SUCCESS):
+  stream Zq1Jg0H5fzc Range 0-262143 -> 206, 262.144 byte audio/webm,
+  Content-Range 0-262143/3861386, dingin 9,24 dtk; lagu kedua dingin
+  206 dalam 6,19 dtk; seek tengah 206 1,10 dtk; cache 206 1,16 dtk;
+  homepage 200 1,03 dtk; search 200; playlist 200; mix 200;
+  /health cooldown 0. Delay dingin 6-10 dtk masih di atas standar
+  fresh Bos; cache/prefetch menolong lagu berikutnya.
+- UI mobile dirombak: brand ringkas (ikon saja), search pill
+  placeholder "Cari lagu atau album…" tidak kepotong, chips pill
+  44px geser, daftar lagu lega (cover 56px, baris 74px), mini player
+  di atas bottom nav dengan safe-area, target sentuh >=44px,
+  overflow-x hidden (scrollWidth 390 = lebar layar).
+- Daftar putar/Now Playing khusus mobile satu kolom sempit
+  (maks 520px, cover min(78vw,340px), kontrol proporsional,
+  antrean "Berikutnya" di bawah player, bukan kolom samping desktop).
+  Bug tombol play lonjong (class `main` bentrok layout `.main`,
+  tinggi 246px) diperbaiki jadi `mainbtn` (68x68 terbukti).
+  Cover gagal muat -> placeholder nada, bukan ikon rusak.
+  Screenshot: shots/mobile-baru.png, shots/mobile-daftar-putar.png
+  (lokal; cover asli terblokir proxy headless Keira, di HP Bos cover
+  googleusercontent terbukti 200).
+- Zona/Animeku tidak disentuh. Risiko: IP Railway bisa kena
+  bot-check lagi sewaktu-waktu; cooldown 90 dtk + cache menahan.
+
+## Laporan Mix "Berhenti" 27 Des 2026 19:01 WIB
+- Bos lapor pesan "Berhenti. YouTube mungkin sedang membatasi akses
+  server." saat Mix. Reproduksi: /health menunjukkan cooldown
+  bot-check 59 dtk aktif (deploy baru 19:00 WIB), antrean Mix
+  RDAMVM 200. Setelah cooldown habis: stream lagu 1 Mix 206
+  (262.144 byte, cache 1,01 dtk), prepare lagu 2 200 (7,35 dtk),
+  stream lagu 2 206 (1,58 dtk), prepare lagu 3 200 (7,84 dtk),
+  cooldown 0. Jadi bot-check sesaat, bukan Mix rusak permanen.
+- Root cause yang diperbaiki: (1) prefetch lagu berikutnya langsung
+  saat lagu mulai = burst resolve beruntun pemicu bot-check;
+  sekarang prefetch menunggu lagu berjalan 25 dtk. (2) Frontend
+  saat audio error retry 2,5 dtk lalu skip beruntun sampai
+  "Berhenti" selama cooldown; sekarang tanya prepare, bila 429
+  tunggu cooldown habis lalu putar lagu yang sama otomatis sekali,
+  tanpa membakar failStreak/skip.
+- Build UI lolos, tes unit 6/6. Risiko sisa: IP Railway tetap bisa
+  bot-check sewaktu-waktu; delay dingin resolve 6-10 dtk.

@@ -37,7 +37,7 @@
        Satu lagu aktif per pengguna, satu resolve. Prefetch HANYA satu
        lagu berikutnya setelah lagu aktif benar-benar berbunyi. */
     var queue = [], qIndex = -1, playToken = 0, state = 'idle';
-    var retryUsed = false, failStreak = 0, prefetchedFor = -1, cooldownUntil = 0;
+    var retryUsed = false, failStreak = 0, prefetchedFor = -1, cooldownUntil = 0, cooldownRetryUsed = false;
     var shuffle = false, repeat = false;
     var albumResults = [], albumTracks = {}, songResults = [], homeSongs = [], method = 'Song';
     var riwayat = [];
@@ -54,7 +54,7 @@
     }
     function playAt(i) {
       if (i < 0 || i >= queue.length) return;
-      playToken++; qIndex = i; retryUsed = false; prefetchedFor = -1;
+      playToken++; qIndex = i; retryUsed = false; cooldownRetryUsed = false; prefetchedFor = -1;
       state = 'resolving';
       var t = queue[i];
       AudioEl.src = '/api/stream/song/' + encodeURIComponent(t.videoId);
@@ -65,6 +65,11 @@
     function prefetchNext() {
       var i = qIndex + 1;
       if (i >= queue.length || prefetchedFor === qIndex) return;
+      /* Jangan resolve lagu berikutnya tepat saat lagu ini mulai:
+         burst resolve beruntun (klik Mix -> lagu 1 -> prefetch lagu 2)
+         memicu bot-check IP server. Tunggu lagu berjalan 25 detik;
+         resolve berikutnya tetap selesai jauh sebelum lagu habis. */
+      if (AudioEl.currentTime < 25) return;
       if (Date.now() < cooldownUntil) return;
       prefetchedFor = qIndex;
       fetch('/api/stream/prepare/' + encodeURIComponent(queue[i].videoId))
@@ -105,15 +110,37 @@
     AudioEl.addEventListener('error', function () {
       if (!AudioEl.src || qIndex < 0) return;
       var token = playToken, idx = qIndex, t = queue[idx];
+      function putarUlang() {
+        if (token !== playToken || idx !== qIndex) return;
+        AudioEl.src = '/api/stream/song/' + encodeURIComponent(t.videoId) + '?r=' + Date.now();
+        AudioEl.load();
+        var p = AudioEl.play(); if (p && p.catch) p.catch(function(){});
+      }
       if (!retryUsed) {
         retryUsed = true;
-        setStatus('Koneksi lagu terputus — mencoba sekali lagi…');
-        setTimeout(function () {
-          if (token !== playToken || idx !== qIndex) return;
-          AudioEl.src = '/api/stream/song/' + encodeURIComponent(t.videoId) + '?r=' + Date.now();
-          AudioEl.load();
-          var p = AudioEl.play(); if (p && p.catch) p.catch(function(){});
-        }, 2500);
+        setStatus('Koneksi lagu terputus — memeriksa server…');
+        /* Elemen audio tidak memberi tahu status HTTP. Tanya prepare:
+           kalau server sedang cooldown bot-check (429), JANGAN retry
+           2,5 detik lalu skip beruntun sampai "Berhenti" — tunggu
+           cooldown habis, lalu putar lagu yang sama sekali lagi. */
+        fetch('/api/stream/prepare/' + encodeURIComponent(t.videoId))
+          .then(function (r) {
+            if (r.status === 429) {
+              return r.json().then(function (d) {
+                var tunggu = Math.max(5, (d.retryAfterSec || 90) + 2);
+                cooldownUntil = Date.now() + tunggu * 1000;
+                if (cooldownRetryUsed) throw new Error('cooldown');
+                cooldownRetryUsed = true;
+                setStatus('YouTube sedang membatasi akses server. Menunggu ' + tunggu + ' detik, lagu ini diputar lagi otomatis…');
+                setTimeout(putarUlang, tunggu * 1000);
+              });
+            }
+            setTimeout(putarUlang, 1500);
+          })
+          .catch(function () {
+            if (cooldownRetryUsed) return;
+            setTimeout(putarUlang, 2500);
+          });
         return;
       }
       failStreak++;
@@ -130,6 +157,7 @@
     AudioEl.addEventListener('pause', function(){ $('#PlayBtn').innerHTML = ICON_PLAY; $('#NpPlay').innerHTML = ICON_PLAY; });
     AudioEl.addEventListener('loadedmetadata', function(){ $('#NpDur').textContent = fmt(AudioEl.duration); });
     AudioEl.addEventListener('timeupdate', function(){
+      prefetchNext();
       var d = AudioEl.duration || 0; if (!d) return;
       var pct = (AudioEl.currentTime / d) * 100;
       $('#SeekFill').style.width = pct + '%';
