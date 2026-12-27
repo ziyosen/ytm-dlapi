@@ -296,3 +296,35 @@ Menunggu gas Bos untuk deploy Railway.
 - Diterapkan: resolver browser multi-client VISIONOS->ANDROID_VR->IOS (timeout 4 dtk/client, kegagalan direct diingat per sesi), format audio ringan <=160 kbps (hemat <=96k, m4a bila browser tidak bisa opus) di browser+server+yt-dlp, cache resolve direct 25 mnt, prefetch bertahap detik 20/90, automix radio antrean habis (/api/get/radio), prepare jalur cepat VISIONOS, timer tidur, hero sapaan + polish UI mobile/desktop.
 - Mentok web/native: signature cipher, parameter n, BotGuard, PO token penuh dan resolve IP pengguna penuh adalah mesin native; browser dibatasi CORS dan URL googlevideo terikat IP resolver. Fallback server/cache tetap.
 - Stabilisasi 21:09: health publik cooldown bot-check 45 dtk, cache 5 lagu 30,6 MB, lagu ter-cache 206 1,04 dtk. Kacau di lagu dingin saat cooldown, bukan cache/UI.
+- Deploy tahap 2 yang benar (gas Bos 21:14): serviceInstanceDeploy
+  latestCommit membangun commit dc2d7a4 (bukan restart image lama),
+  deployment SUCCESS. Publik: radio /api/get/radio/Zq1Jg0H5fzc 200
+  (tidak 404 lagi), home 200, search Hindia 200, health cooldown 0
+  ttlJam 72 prewarmBerkalaMenit 20 cookie siap, manifest/sw 200.
+  Lagu dingin everything u are: prepare 200 8,46 dtk, stream awal
+  206 1,37 dtk, seek memicu isi cache utuh 26,01 dtk, replay
+  cache-audio 206 1,08 dtk, cache 1 lagu 3.861.386 byte.
+  Sisa macet: delay dingin/seek lagu baru masih belasan-26 dtk dan
+  IP Railway tetap bisa kena bot-check; Mix link RDAMVM polos 502,
+  radio endpoint yang benar 200. Screenshot mobile publik headless
+  kosong karena proxy mesin Keira, UI publik terbukti dari HTML 63.723
+  byte + marker, visual tetap perlu mata Bos di HP.
+
+## Cache perangkat ala Metrolist (27 Des 2026 21:24 WIB, gas Bos)
+- IndexedDB `zeinth-device-cache` di HP/komputer pengguna: LRU total
+  256 MB, per lagu maks 25 MB, TTL 72 jam geser (lastUsed).
+- Putar ulang lagu utuh dari perangkat (object URL) tanpa server/
+  YouTube; blob rusak dibuang lalu fallback server lagu yang sama.
+- Pre-cache ala Metrolist: setelah lagu berjalan 1,5 detik, 1 MiB
+  pertama dua lagu berikutnya diambil serial per potongan Range
+  256 KB (anti-burst, hormat cooldown, gagal ditahan 5 menit,
+  hemat jaringan/save-data dilewati). Isi penuh lagu aktif setelah
+  20 detik, melanjutkan entri parsial. Antrean isi serial satu.
+- Perpustakaan menampilkan statistik cache perangkat + tombol hapus.
+- Cookie tidak pernah masuk browser/cache perangkat.
+- Bukti lokal: build UI lolos, unit 17/17, headless Chromium
+  simpan/ambil/statistik IndexedDB terbukti (1 lagu, 123456 byte).
+- Mentok apa adanya: resolver browser penuh tetap dibatasi CORS/
+  BotGuard/PO token dan URL googlevideo terikat IP resolver;
+  cache perangkat menolong putar ulang + lagu berikutnya yang
+  sudah terisi, lagu dingin pertama tetap lewat server.

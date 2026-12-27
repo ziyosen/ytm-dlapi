@@ -428,6 +428,7 @@ const title = 'Zeinth Music';
        lagu berikutnya setelah lagu aktif benar-benar berbunyi. */
     var queue = [], qIndex = -1, playToken = 0, state = 'idle';
     var retryUsed = 0, failStreak = 0, prefetchedFor = -1, prefetched2For = -1, automixUntuk = '', cooldownUntil = 0, cooldownRetryUsed = false;
+    var preCacheUntuk = -1, isiPenuhUntuk = -1;
     var cacheDirect = {}; /* videoId -> {url, at} resolve browser, 25 mnt */
     var posisiTerakhir = 0, posisiErrorTerakhir = -1;
     var sumberLangsung = false, fallbackDipakai = false, timerLangsung = null;
@@ -439,6 +440,184 @@ const title = 'Zeinth Music';
     function simpanRiwayat(t) {
       riwayat = [t].concat(riwayat.filter(function (x) { return x.videoId !== t.videoId; })).slice(0, 18);
       try { localStorage.setItem('zeinth-riwayat', JSON.stringify(riwayat)); } catch (e) {}
+    }
+
+    /* ===== CACHE PERANGKAT ala Metrolist (pola saja, kode sendiri) =====
+       Audio disimpan di IndexedDB HP/komputer pengguna: LRU total
+       256 MB, per lagu maks 25 MB, TTL 72 jam geser (lastUsed).
+       Putar ulang dari perangkat tanpa nanya server/YouTube.
+       Pre-cache: setelah lagu berjalan 1,5 detik, 1 MiB pertama dua
+       lagu berikutnya diambil serial (anti-burst); isi penuh lagu
+       aktif menyusul saat lagu sudah berjalan, serial satu antrean.
+       Cookie tidak pernah masuk ke sini. */
+    var CACHE_PERANGKAT_DB = 'zeinth-device-cache';
+    var CACHE_PERANGKAT_MAKS = 256 * 1024 * 1024;
+    var CACHE_PERANGKAT_PER_LAGU = 25 * 1024 * 1024;
+    var CACHE_PERANGKAT_TTL = 72 * 60 * 60 * 1000;
+    var PRE_CACHE_BYTE = 1024 * 1024;
+    var dbPerangkat = null, antreanCachePerangkat = Promise.resolve();
+    var cachePerangkatBerjalan = {}, cachePerangkatGagal = {};
+    var urlObjekPerangkat = '', sumberPerangkat = false;
+    function bukaDbPerangkat() {
+      if (dbPerangkat) return dbPerangkat;
+      dbPerangkat = new Promise(function (resolve, reject) {
+        if (!('indexedDB' in window)) { reject(new Error('IndexedDB tidak ada')); return; }
+        var req = indexedDB.open(CACHE_PERANGKAT_DB, 1);
+        req.onupgradeneeded = function () {
+          var db = req.result;
+          if (!db.objectStoreNames.contains('audio')) db.createObjectStore('audio', { keyPath: 'videoId' });
+        };
+        req.onsuccess = function () { resolve(req.result); };
+        req.onerror = function () { reject(req.error); };
+      }).catch(function (e) { dbPerangkat = null; throw e; });
+      return dbPerangkat;
+    }
+    function txPerangkat(mode, fn) {
+      return bukaDbPerangkat().then(function (db) {
+        return new Promise(function (resolve, reject) {
+          var tx = db.transaction('audio', mode);
+          var store = tx.objectStore('audio');
+          var hasil;
+          try { hasil = fn(store); } catch (e) { reject(e); return; }
+          tx.oncomplete = function () { resolve(hasil && hasil._nilai); };
+          tx.onerror = function () { reject(tx.error); };
+          tx.onabort = function () { reject(tx.error); };
+        });
+      });
+    }
+    function ambilEntriPerangkat(videoId) {
+      return txPerangkat('readonly', function (store) {
+        var kotak = { _nilai: null };
+        var req = store.get(videoId);
+        req.onsuccess = function () { kotak._nilai = req.result || null; };
+        return kotak;
+      }).then(function (entri) {
+        if (!entri) return null;
+        if (Date.now() - (entri.lastUsed || entri.at || 0) > CACHE_PERANGKAT_TTL) {
+          hapusEntriPerangkat(videoId).catch(function(){});
+          return null;
+        }
+        return entri;
+      }).catch(function () { return null; });
+    }
+    function semuaEntriPerangkat() {
+      return txPerangkat('readonly', function (store) {
+        var kotak = { _nilai: [] };
+        var req = store.getAll();
+        req.onsuccess = function () { kotak._nilai = req.result || []; };
+        return kotak;
+      }).catch(function () { return []; });
+    }
+    function hapusEntriPerangkat(videoId) {
+      return txPerangkat('readwrite', function (store) { store.delete(videoId); return { _nilai: true }; });
+    }
+    function simpanEntriPerangkat(entri) {
+      if (!entri.blob || entri.blob.size > CACHE_PERANGKAT_PER_LAGU) return Promise.resolve(false);
+      entri.size = entri.blob.size;
+      entri.lastUsed = Date.now();
+      if (!entri.at) entri.at = entri.lastUsed;
+      return txPerangkat('readwrite', function (store) { store.put(entri); return { _nilai: true }; })
+        .then(function () { return rapikanCachePerangkat(); })
+        .then(function () { return true; })
+        .catch(function () { return false; });
+    }
+    function rapikanCachePerangkat() {
+      return semuaEntriPerangkat().then(function (semua) {
+        var kini = Date.now();
+        var hidup = semua.filter(function (e) { return kini - (e.lastUsed || e.at || 0) <= CACHE_PERANGKAT_TTL; });
+        var mati = semua.filter(function (e) { return kini - (e.lastUsed || e.at || 0) > CACHE_PERANGKAT_TTL; });
+        hidup.sort(function (a, b) { return (a.lastUsed || 0) - (b.lastUsed || 0); });
+        var total = hidup.reduce(function (s, e) { return s + (e.size || 0); }, 0);
+        var buang = mati.slice();
+        while (total > CACHE_PERANGKAT_MAKS && hidup.length) {
+          var korban = hidup.shift();
+          total -= korban.size || 0;
+          buang.push(korban);
+        }
+        return Promise.all(buang.map(function (e) { return hapusEntriPerangkat(e.videoId).catch(function(){}); }));
+      }).catch(function(){});
+    }
+    function statistikCachePerangkat() {
+      return semuaEntriPerangkat().then(function (semua) {
+        var utuh = semua.filter(function (e) { return e.utuh; });
+        return {
+          lagu: utuh.length,
+          byte: semua.reduce(function (s, e) { return s + (e.size || 0); }, 0)
+        };
+      });
+    }
+    function jedaCache(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    /* Ambil byte lagu dari server per potongan Range 256 KB serial.
+       targetByte = PRE_CACHE_BYTE untuk pre-cache, Infinity untuk utuh.
+       Melanjutkan dari entri parsial yang sudah ada. */
+    function isiCachePerangkat(t, targetByte) {
+      if (!t || !t.videoId || hematJaringan()) return Promise.resolve(false);
+      if (Date.now() < cooldownUntil) return Promise.resolve(false);
+      if (Date.now() < (cachePerangkatGagal[t.videoId] || 0)) return Promise.resolve(false);
+      if (cachePerangkatBerjalan[t.videoId]) return cachePerangkatBerjalan[t.videoId];
+      var tugas = antreanCachePerangkat.then(function () {
+        return ambilEntriPerangkat(t.videoId).then(function (ada) {
+          if (ada && ada.utuh) return true;
+          var potongan = ada && ada.blob ? [ada.blob] : [];
+          var offset = ada && ada.blob ? ada.blob.size : 0;
+          var total = ada && ada.total ? ada.total : 0;
+          var tipe = ada && ada.type ? ada.type : '';
+          if (offset >= targetByte) return true;
+          function langkah() {
+            if (offset >= targetByte || (total && offset >= total)) {
+              var blob = new Blob(potongan, { type: tipe || 'audio/webm' });
+              return simpanEntriPerangkat({
+                videoId: t.videoId, blob: blob, type: blob.type, total: total,
+                utuh: !!(total && blob.size >= total), title: t.title || '', artist: t.artist || ''
+              });
+            }
+            var akhir = Math.min(offset + 256 * 1024 - 1, targetByte === Infinity ? offset + 256 * 1024 - 1 : targetByte - 1);
+            return fetch(urlServer(t, false), { headers: { Range: 'bytes=' + offset + '-' + akhir } })
+              .then(function (r) {
+                if (r.status === 429) {
+                  return r.json().then(function (d) {
+                    cooldownUntil = Date.now() + ((d.retryAfterSec || 90) * 1000);
+                  }).catch(function(){ cooldownUntil = Date.now() + 90000; })
+                    .then(function () { throw new Error('cooldown'); });
+                }
+                if (r.status !== 206 && r.status !== 200) throw new Error('stream ' + r.status);
+                var cr = r.headers.get('Content-Range') || '';
+                var m = /\/(\d+)$/.exec(cr.trim());
+                if (m) total = parseInt(m[1], 10);
+                tipe = r.headers.get('Content-Type') || tipe;
+                return r.blob();
+              })
+              .then(function (b) {
+                if (!b || !b.size) throw new Error('potongan kosong');
+                potongan.push(b);
+                offset += b.size;
+                if (offset > CACHE_PERANGKAT_PER_LAGU) throw new Error('lagu terlalu besar');
+                return jedaCache(120).then(langkah);
+              });
+          }
+          return langkah();
+        });
+      }).then(function (ok) {
+        delete cachePerangkatBerjalan[t.videoId];
+        return ok;
+      }).catch(function () {
+        delete cachePerangkatBerjalan[t.videoId];
+        cachePerangkatGagal[t.videoId] = Date.now() + 5 * 60 * 1000;
+        return false;
+      });
+      cachePerangkatBerjalan[t.videoId] = tugas;
+      antreanCachePerangkat = tugas.catch(function(){});
+      return tugas;
+    }
+    function preCacheDuaBerikutnya() {
+      /* Pola Metrolist: 1,5 detik lagu berjalan -> siapkan 2 berikutnya. */
+      if (AudioEl.currentTime < 1.5) return;
+      [queue[qIndex + 1], queue[qIndex + 2]].forEach(function (t) {
+        if (t) isiCachePerangkat(t, PRE_CACHE_BYTE);
+      });
+    }
+    if (navigator.storage && navigator.storage.persist) {
+      navigator.storage.persist().catch(function(){});
     }
 
     /* ===== BACKGROUND PLAYBACK (Media Session) =====
@@ -539,12 +718,31 @@ const title = 'Zeinth Music';
     }
     function playAt(i) {
       if (i < 0 || i >= queue.length) return;
-      playToken++; qIndex = i; retryUsed = 0; cooldownRetryUsed = false; prefetchedFor = -1; prefetched2For = -1; posisiTerakhir = 0; posisiErrorTerakhir = -1;
-      sumberLangsung = false; fallbackDipakai = false;
+      playToken++; qIndex = i; retryUsed = 0; cooldownRetryUsed = false; prefetchedFor = -1; prefetched2For = -1; preCacheUntuk = -1; isiPenuhUntuk = -1; posisiTerakhir = 0; posisiErrorTerakhir = -1;
+      sumberLangsung = false; fallbackDipakai = false; sumberPerangkat = false;
       state = 'resolving';
       var token = playToken;
       var t = queue[i];
       updateBar(t); renderQueue(); highlight(); simpanRiwayat(t);
+      /* Cache perangkat dulu (ala Metrolist): lagu utuh di IndexedDB
+         diputar lokal tanpa server/YouTube. Parsial hanya untuk
+         melanjutkan isi, bukan diputar. */
+      ambilEntriPerangkat(t.videoId).then(function (entri) {
+        if (token !== playToken) return;
+        if (entri && entri.utuh && entri.blob) {
+          entri.lastUsed = Date.now();
+          simpanEntriPerangkat(entri).catch(function(){});
+          if (urlObjekPerangkat) URL.revokeObjectURL(urlObjekPerangkat);
+          urlObjekPerangkat = URL.createObjectURL(entri.blob);
+          sumberPerangkat = true;
+          setStatus('Memutar dari cache perangkat ✓');
+          pasangSrc(urlObjekPerangkat, 0);
+          return;
+        }
+        mulaiStream(t, token);
+      }).catch(function () { if (token === playToken) mulaiStream(t, token); });
+    }
+    function mulaiStream(t, token) {
       /* Uji jalur langsung OPT-IN (?direct=1): terbukti 27 Des 2026
          URL googlevideo terikat IP server, dari IP lain 403 semua
          segmen. Default server supaya tidak menambah delay/gagal.
@@ -701,7 +899,19 @@ const title = 'Zeinth Music';
     }
     function prefetchNext() {
       if (Date.now() < cooldownUntil) return;
-      /* Tahap 1 di detik 20: lagu berikutnya. Tahap 2 di detik 60:
+      /* Ala Metrolist: 1,5 detik lagu berjalan -> pre-cache 1 MiB
+         pertama dua lagu berikutnya ke perangkat, serial. */
+      if (AudioEl.currentTime >= 1.5 && preCacheUntuk !== qIndex) {
+        preCacheUntuk = qIndex;
+        preCacheDuaBerikutnya();
+      }
+      /* Lagu aktif diisi penuh ke perangkat setelah 20 detik
+         (server cache tee biasanya sudah hangat, serial satu antrean). */
+      if (AudioEl.currentTime >= 20 && isiPenuhUntuk !== qIndex && queue[qIndex] && !sumberPerangkat) {
+        isiPenuhUntuk = qIndex;
+        isiCachePerangkat(queue[qIndex], Infinity);
+      }
+      /* Tahap 1 di detik 20: lagu berikutnya. Tahap 2 di detik 90:
          lagu sesudahnya. Bertahap supaya tidak burst resolve. */
       if (AudioEl.currentTime >= 20 && prefetchedFor !== qIndex && queue[qIndex + 1]) {
         prefetchedFor = qIndex;
@@ -741,7 +951,8 @@ const title = 'Zeinth Music';
     function setRepeat(v){ repeat = v; ['#RepeatBtn','#NpRepeat'].forEach(function(s){ $(s).classList.toggle('toggled', v); }); }
 
     AudioEl.addEventListener('playing', function () {
-      state = 'playing'; failStreak = 0; setStatus(sumberLangsung ? 'Memutar langsung dari jaringanmu ✓' : '');
+      state = 'playing'; failStreak = 0;
+      setStatus(sumberPerangkat ? 'Memutar dari cache perangkat ✓' : (sumberLangsung ? 'Memutar langsung dari jaringanmu ✓' : ''));
       if (timerLangsung) { clearTimeout(timerLangsung); timerLangsung = null; }
       prefetchNext();
     });
@@ -759,6 +970,13 @@ const title = 'Zeinth Music';
       var posisi = Math.max(0, posisiTerakhir - 1);
       /* Maju jauh dari titik error sebelumnya = lagu sempat sehat,
          jatah retry diisi ulang. */
+      if (sumberPerangkat) {
+        /* Blob perangkat rusak: buang entri, fallback server lagu sama. */
+        sumberPerangkat = false;
+        hapusEntriPerangkat(t.videoId).catch(function(){});
+        fallbackServer(t, token, posisi);
+        return;
+      }
       if (sumberLangsung && !fallbackDipakai) { fallbackServer(t, token, Math.max(0, posisiTerakhir - 1)); return; }
       if (posisiTerakhir > posisiErrorTerakhir + 10) retryUsed = 0;
       posisiErrorTerakhir = posisiTerakhir;
@@ -1000,12 +1218,26 @@ const title = 'Zeinth Music';
       if (tujuan === 'home') { renderHome(); window.scrollTo(0, 0); }
       else if (tujuan === 'explore') { $('#SearchBox').value = 'lagu viral indonesia'; method = 'Song'; syncChips(); doSearch(); }
       else {
-        if (!riwayat.length) emptyState('Perpustakaan masih kosong', 'Lagu yang kamu putar akan muncul di sini.');
-        else {
-          Content.innerHTML = '<h2 class="sect">Terakhir diputar</h2><div class="picks">' +
+        var kepala = '<div class="hero"><h1>Perpustakaan</h1><p id="CachePerangkatInfo">Cache perangkat: menghitung…</p>' +
+          '<p style="margin-top:14px"><button type="button" class="btn-pill ghost" id="HapusCachePerangkat">Hapus cache perangkat</button></p></div>';
+        if (!riwayat.length) {
+          Content.innerHTML = kepala + '<div class="empty"><h3>Perpustakaan masih kosong</h3><p>Lagu yang kamu putar akan muncul di sini.</p></div>';
+        } else {
+          Content.innerHTML = kepala + '<h2 class="sect">Terakhir diputar</h2><div class="picks">' +
             riwayat.map(function (t, i) { return pickRow(t, i, 'riwayat'); }).join('') + '</div>';
           highlight();
         }
+        statistikCachePerangkat().then(function (s) {
+          var el = $('#CachePerangkatInfo');
+          if (el) el.textContent = 'Cache perangkat: ' + s.lagu + ' lagu utuh, ' +
+            (s.byte / 1048576).toFixed(1).replace('.', ',') + ' MB di HP ini (maks 256 MB, umur 72 jam). Putar ulang tanpa nanya server.';
+        });
+        var btnHapus = $('#HapusCachePerangkat');
+        if (btnHapus) btnHapus.addEventListener('click', function () {
+          semuaEntriPerangkat().then(function (semua) {
+            return Promise.all(semua.map(function (e) { return hapusEntriPerangkat(e.videoId); }));
+          }).then(function () { navKe('library'); });
+        });
         setStatus('');
       }
     }
@@ -1083,7 +1315,8 @@ const title = 'Zeinth Music';
     });
 
     renderHome();
-    window.musicPlayer = { playAt: playAt, next: nextTrack, prev: prevTrack, queue: function(){ return queue; }, state: function(){ return state; } };
+    window.musicPlayer = { playAt: playAt, next: nextTrack, prev: prevTrack, queue: function(){ return queue; }, state: function(){ return state; },
+      cachePerangkat: { statistik: statistikCachePerangkat, ambil: ambilEntriPerangkat, isi: isiCachePerangkat, simpan: simpanEntriPerangkat } };
   })();
   </script>
 </body>
