@@ -1169,11 +1169,9 @@ const title = 'Zeinth Music';
     }
     function renderHome() {
       setStatus('');
-      var jam = new Date().getHours();
-      var sapa = jam < 11 ? 'Selamat pagi' : (jam < 15 ? 'Selamat siang' : (jam < 19 ? 'Selamat sore' : 'Selamat malam'));
       var unggulan = riwayat[0] || homeSongs[0];
       var sumberUnggulan = riwayat[0] ? 'riwayat' : 'home';
-      var html = '<div class="hero"><div class="hero-copy"><p class="eyebrow">Zeinth Music</p><h1>' + sapa + ', Bos</h1><p>Dengarkan lagu favorit, radio automix lanjut sendiri, dan putaran berikutnya disiapkan dari cache biar tidak macet.</p>' +
+      var html = '<div class="hero"><div class="hero-copy"><p class="eyebrow">Zeinth Music</p><p>Dengarkan lagu favorit, radio automix lanjut sendiri, dan putaran berikutnya disiapkan dari cache biar tidak macet.</p>' +
         (unggulan ? '<div class="hero-actions"><button type="button" class="btn-pill" data-sumber="' + sumberUnggulan + '" data-q="0" data-now-vid="' + esc(unggulan.videoId) + '">Putar unggulan</button><button type="button" class="btn-pill ghost" data-artist="' + esc(unggulan.artist || '') + '">Jelajahi artis</button></div>' : '') +
         '</div><div class="hero-art">' + (unggulan && thumb(unggulan) ? '<img referrerpolicy="no-referrer" src="' + esc(thumb(unggulan)) + '" alt="Cover lagu unggulan">' : '<img src="/icon.svg" alt="Zeinth Music">') + '</div></div>';
       var artisUnik = [], namaArtis = {};
