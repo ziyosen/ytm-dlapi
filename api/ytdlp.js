@@ -229,8 +229,26 @@ function denganSlot(fn) {
    selama cooldown. Tanpa ini, frontend+server retry beruntun dan
    hukuman IP makin lama (penyebab skip massal dulu). Lagu yang URL-nya
    sudah ada di cache tetap bisa diputar selama cooldown. */
-const COOLDOWN_MS = 90 * 1000;
+/* Circuit breaker sabar bertingkat: bot-check berulang dalam 30 menit
+   menaikkan cooldown 90d -> 5m -> 15m -> 30m. Sukses me-reset level.
+   Retry cepat hanya membakar IP yang sedang diblokir. */
+const COOLDOWN_TINGKAT_MS = [90, 300, 900, 1800].map(function (d) { return d * 1000; });
 let cooldownSampai = 0;
+let cooldownLevel = 0;
+let botCheckTerakhir = 0;
+function picuCooldown() {
+    const kini = Date.now();
+    cooldownLevel = (kini - botCheckTerakhir < 30 * 60 * 1000)
+        ? Math.min(cooldownLevel + 1, COOLDOWN_TINGKAT_MS.length - 1) : 0;
+    botCheckTerakhir = kini;
+    cooldownSampai = kini + COOLDOWN_TINGKAT_MS[cooldownLevel];
+    console.warn('circuit breaker bot-check level=' + cooldownLevel +
+        ' cooldownDetik=' + Math.round(COOLDOWN_TINGKAT_MS[cooldownLevel] / 1000));
+}
+function resetCooldown() { cooldownLevel = 0; botCheckTerakhir = 0; }
+function sabrSiap() {
+    return process.env.SABR_PLUGIN === '1' && fs.existsSync('/usr/local/bin/deno');
+}
 
 function iniBotCheck(pesan) {
     return /Sign in to confirm|not a bot|HTTP Error 429|Too Many Requests|page needs to be reloaded/i.test(String(pesan || ''));
@@ -323,7 +341,7 @@ async function infoLaguInti(videoId, paksa, client) {
     }
     if (!out) {
         if (iniBotCheck(galatTerakhir && galatTerakhir.message)) {
-            cooldownSampai = Date.now() + COOLDOWN_MS;
+            picuCooldown();
             throw errorCooldown();
         }
         throw galatTerakhir || new Error('Resolve gagal');
@@ -354,6 +372,7 @@ async function infoLaguInti(videoId, paksa, client) {
 
     if (!data.url) throw new Error('URL audio tidak ditemukan untuk video ini');
 
+    resetCooldown();
     cache.set(kunci, { at: now, data });
     if (cache.size > MAKS_CACHE) cache.delete(cache.keys().next().value);
 
@@ -435,6 +454,16 @@ async function unduhAudioInti(videoId, basisPath) {
         { pakaiCookie: false, client: '', format: 'bestaudio[abr<=160][protocol=https]/bestaudio[protocol=https]/best[protocol=https]' },
         { pakaiCookie: false, client: clientUtama, format: formatUtama }
     ];
+    /* SABR (yt-dlp-sabr-googlevideo, MIT): sesi playback web asli via
+       YouTube.js+BgUtils+googlevideo di Deno tanpa network permission,
+       PO token terikat video ID. Hanya fallback bila HTTPS 403/format
+       hilang; tidak menolong bila player request kena bot-check. */
+    if (sabrSiap()) {
+        const vSabr = { pakaiCookie: false, sabr: true, client: 'web',
+            format: 'bestaudio[protocol=sabr_googlevideo][abr<=160]/bestaudio[protocol=sabr_googlevideo]' };
+        // SABR_PRIORITAS=1 hanya untuk uji A/B operator; default fallback.
+        if (process.env.SABR_PRIORITAS === '1') varian.unshift(vSabr); else varian.push(vSabr);
+    }
     if (cookiesFile()) {
         varian.push(
             { pakaiCookie: true, client: '', format: 'bestaudio[abr<=160][protocol=https]/bestaudio[protocol=https]/best[protocol=https]' },
@@ -462,12 +491,17 @@ async function unduhAudioInti(videoId, basisPath) {
                 '-o', basisPath + '.%(ext)s',
                 '--print', 'after_move:filepath'
             ].concat(argsDasar(pakaiCookie),
-                v.client ? ['--extractor-args', 'youtube:player_client=' + v.client + ';fetch_pot=always'] : [],
+                v.sabr
+                    ? ['--cache-dir', '/tmp/yt-dlp-cache', '--js-runtimes', 'deno:/usr/local/bin/deno',
+                       '--extractor-args', 'youtube:player_client=web;sabr_attempts=2']
+                    : (v.client ? ['--extractor-args', 'youtube:player_client=' + v.client + ';fetch_pot=always'] : []),
                 ['https://www.youtube.com/watch?v=' + videoId]), 180000);
             const file = out.split('\n').filter(Boolean).pop();
             if (!file || !fs.existsSync(file)) throw new Error('File hasil unduh tidak ditemukan');
             const st = fs.statSync(file);
             if (!st.size) throw new Error('File hasil unduh kosong');
+            resetCooldown();
+            console.log('unduh audio ok', videoId, 'jalur=' + (v.sabr ? 'sabr' : 'https'), 'cookie=' + pakaiCookie, 'client=' + v.client);
             return { file: file, size: st.size, ext: path.extname(file).slice(1).toLowerCase() || 'webm' };
         } catch (e) {
             galatTerakhir = e;
@@ -475,14 +509,15 @@ async function unduhAudioInti(videoId, basisPath) {
                 'client=' + v.client, String(e && e.message || e).slice(0, 160));
             // Hanya lanjut ke varian berikutnya bila kegagalan
             // memang soal akses (bot-check/403), bukan galat lain.
-            if (!iniBotCheck(e && e.message) && !/HTTP Error 403|403 Forbidden|Requested format is not available|No video formats/i.test(String(e && e.message || ''))) break;
+            if (iniBotCheck(e && e.message)) break; // circuit breaker: stop, jangan bakar IP
+            if (!/HTTP Error 403|403 Forbidden|Requested format is not available|No video formats|sabr/i.test(String(e && e.message || ''))) break;
         }
     }
     if (iniBotCheck(galatTerakhir && galatTerakhir.message)) {
-        cooldownSampai = Date.now() + COOLDOWN_MS;
+        picuCooldown();
         throw errorCooldown();
     }
     throw galatTerakhir || new Error('Unduh audio gagal');
 }
 
-module.exports = { infoLagu: infoLagu, lupakan: lupakan, dapatkanBinary: dapatkanBinary, infoLaguBalap: infoLaguBalap, sisaCooldown: sisaCooldown, cookieSiap: cookieSiap, unduhAudio: unduhAudio };
+module.exports = { infoLagu: infoLagu, lupakan: lupakan, dapatkanBinary: dapatkanBinary, infoLaguBalap: infoLaguBalap, sisaCooldown: sisaCooldown, cookieSiap: cookieSiap, unduhAudio: unduhAudio, sabrSiap: sabrSiap, cooldownLevel: function () { return cooldownLevel; } };
