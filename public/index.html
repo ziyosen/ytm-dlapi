@@ -80,9 +80,22 @@
       var token = playToken;
       var t = queue[i];
       updateBar(t); renderQueue(); highlight(); simpanRiwayat(t);
-      /* Uji jalur langsung: server resolve saja, audio dari
-         googlevideo lewat IP pengguna. Gagal -> fallback server. */
-      setStatus('Menyiapkan lagu…');
+      /* Uji jalur langsung OPT-IN (?direct=1): terbukti 27 Des 2026
+         URL googlevideo terikat IP server, dari IP lain 403 semua
+         segmen. Default server supaya tidak menambah delay/gagal.
+         Mode uji: server resolve saja, audio lewat IP pengguna,
+         gagal -> fallback server otomatis lagu yang sama. */
+      var ujiLangsung = false;
+      try {
+        if (location.search.indexOf('direct=1') >= 0) localStorage.setItem('zeinth-direct', '1');
+        if (location.search.indexOf('direct=0') >= 0) localStorage.removeItem('zeinth-direct');
+        ujiLangsung = localStorage.getItem('zeinth-direct') === '1';
+      } catch (e) {}
+      if (!ujiLangsung) {
+        pasangSrc('/api/stream/song/' + encodeURIComponent(t.videoId), 0);
+        return;
+      }
+      setStatus('Menyiapkan lagu (uji jalur langsung)…');
       fetch('/api/stream/direct/' + encodeURIComponent(t.videoId))
         .then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
         .then(function (x) {
