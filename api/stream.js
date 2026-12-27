@@ -6,7 +6,7 @@
    dicoba dan terbukti LEBIH PARAH (bot-check, lagu tidak bunyi sama
    sekali), jadi di-rollback.
      1. Cache hit -> Range 206 dari file lokal.
-     2. Cache miss -> resolve (mweb,web_music + PO token bgutil, tanpa
+     2. Cache miss -> resolve (web_safari,mweb,tv + PO token bgutil, tanpa
         cookie dulu; cookie cadangan hanya bila bot-check), proxy
         segmen dengan header persis yt-dlp, tee-cache byte yang lewat.
      3. Segmen 403/401 -> lupakan URL, resolve ulang paksa SATU kali

@@ -171,6 +171,8 @@ async function jalankan(args, timeoutMs) {
 
         proc.on('close', function (code) {
             clearTimeout(timer);
+            // Bukti PO token benar-benar dibuat (tanpa mencatat tokennya).
+            if (/Generating a .* PO Token/.test(err)) console.log('bgutil PO token dibuat');
             if (code === 0 && out.trim()) {
                 resolve(out.trim());
                 return;
@@ -256,6 +258,43 @@ function sabrSiap() {
     return process.env.SABR_PLUGIN === '1' && fs.existsSync('/usr/local/bin/deno');
 }
 
+/* PO token provider bgutil 2.0.2: plugin yt-dlp + server lokal.
+   Dicek dari filesystem saja; token terbukti dibuat dari log resolve. */
+function bgutilSiap() {
+    const pluginDirs = (process.env.YTDLP_PLUGIN_DIRS || '').split(path.delimiter).filter(Boolean);
+    const pluginAda = pluginDirs.some(function (dir) {
+        try { return fs.readdirSync(dir).some(n => n.includes('bgutil')); }
+        catch (e) { return false; }
+    });
+    const serverAda = [
+        '/opt/bgutil/build/main.js',                 // Railway
+        '/opt/zeinth/bgutil/server/build/main.js'    // Altare
+    ].some(p => fs.existsSync(p));
+    return pluginAda && serverAda;
+}
+
+/* Solver tantangan JS YouTube (yt-dlp-ejs): paket Python di venv yang
+   sama dengan yt-dlp, dijalankan runtime Node (--js-runtimes node).
+   Dicek dari filesystem saja, tanpa resolve lagu. */
+let ejsCache = null;
+function ejsSiap() {
+    if (ejsCache !== null) return ejsCache;
+    const kandidat = [
+        process.env.YTDLP_VENV || '',
+        '/opt/ytvenv',        // Railway
+        '/opt/zeinth/venv'    // Altare
+    ].filter(Boolean);
+    ejsCache = kandidat.some(function (venv) {
+        try {
+            const lib = path.join(venv, 'lib');
+            return fs.readdirSync(lib).some(function (py) {
+                return fs.existsSync(path.join(lib, py, 'site-packages', 'yt_dlp_ejs'));
+            });
+        } catch (e) { return false; }
+    });
+    return ejsCache;
+}
+
 function iniBotCheck(pesan) {
     return /Sign in to confirm|not a bot|HTTP Error 429|Too Many Requests|page needs to be reloaded/i.test(String(pesan || ''));
 }
@@ -301,13 +340,12 @@ async function infoLaguInti(videoId, paksa, client) {
        YouTube lagi. (Cache hit sudah kembali di atas sebelum titik ini.) */
     if (Date.now() < cooldownSampai) throw errorCooldown();
 
-    /* Pola limusic (SimoHypers/limusic, GPL-3.0; pola saja, bukan kode):
-       VISIONOS = URL langsung tanpa cipher/PO token dan main sampai
-       habis; ANDROID_VR hanya melayani 1 MiB pertama (segmen berikutnya
-       403 — persis gejala kita), jadi android_vr TIDAK dipakai lagi.
-       Urutan: visionos -> mweb,web_music + PO token bgutil -> cookie. */
-    const clientUtama = process.env.YTDLP_PLAYER_CLIENTS || 'visionos';
-    const clientFallback = process.env.YTDLP_FALLBACK_CLIENT || 'mweb,web_music';
+    /* Set client WebPO saja (temuan GitHub 28 Des 2026): visionos/
+       android_vr memakai jenis token berbeda, formatnya bisa menang
+       dipilih lalu 403 saat audio diambil. web_safari juga jalur HLS.
+       Urutan: web_safari,mweb,tv + PO token bgutil -> cookie. */
+    const clientUtama = process.env.YTDLP_PLAYER_CLIENTS || 'web_safari,mweb,tv';
+    const clientFallback = process.env.YTDLP_FALLBACK_CLIENT || '';
     async function cobaResolve(clientCoba, pakaiCookie) {
         const tambahan = clientCoba
             ? ['--extractor-args', 'youtube:player_client=' + clientCoba + ';fetch_pot=always']
@@ -335,7 +373,7 @@ async function infoLaguInti(videoId, paksa, client) {
                 'cookie=' + pakaiCookie, String(e && e.message || e).slice(0, 140));
         }
     }
-    if (!out && !client) {
+    if (!out && !client && clientFallback && clientFallback !== clientUtama) {
         try {
             out = await cobaResolve(clientFallback, false);
             console.log('resolve ok', videoId, 'client=' + clientFallback, 'cookie=false');
@@ -444,22 +482,16 @@ function unduhAudio(videoId, basisPath, prioritas) {
 
 async function unduhAudioInti(videoId, basisPath) {
     if (Date.now() < cooldownSampai) throw errorCooldown();
-    const clientUtama = process.env.YTDLP_PLAYER_CLIENTS || 'mweb,web_music';
+    const clientUtama = process.env.YTDLP_PLAYER_CLIENTS || 'web_safari,mweb,tv';
     const formatUtama = process.env.YTDLP_FORMAT || 'bestaudio[abr<=160][protocol=https]/bestaudio[protocol=https]/best[protocol=https]';
-    /* Varian terukur, berhenti di yang pertama berhasil. Referensi
-       PO Token Guide yt-dlp (dicek 27 Des 2026): client paksa lama bisa
-       usang; default yt-dlp kini tv_samsung/visionos/web (dengan cookie
-       web_embedded/tv_samsung/web) dan mweb/web_music butuh GVS PO token.
-       1) cookie + client default yt-dlp + audio https
-       2) cookie + web_safari + HLS (jalur fragmen, bukan googlevideo https)
-       3) cookie + mweb,web_music + webm + PO token bgutil
-       4) tanpa cookie + client default */
-    /* Terbukti 27 Des 2026 malam: varian cookie kena bot-check/403,
-       yang menang tanpa cookie client default. Cookie jadi cadangan
-       terakhir saja (mengurangi risiko akun + delay dingin). */
+    /* Set client WebPO saja (28 Des 2026): web_safari,mweb,tv +
+       fetch_pot=always + bgutil. Tanpa cookie dulu; cookie cadangan
+       terakhir (mengurangi risiko akun + delay dingin). Bot-check
+       langsung berhenti (circuit breaker), varian berikutnya hanya
+       untuk 403/format hilang. */
     const varian = [
-        { pakaiCookie: false, client: '', format: 'bestaudio[abr<=160][protocol=https]/bestaudio[protocol=https]/best[protocol=https]' },
-        { pakaiCookie: false, client: clientUtama, format: formatUtama }
+        { pakaiCookie: false, client: clientUtama, format: formatUtama },
+        { pakaiCookie: false, client: clientUtama, format: 'bestaudio[protocol*=m3u8]/best[protocol*=m3u8]' }
     ];
     /* SABR (yt-dlp-sabr-googlevideo, MIT): sesi playback web asli via
        YouTube.js+BgUtils+googlevideo di Deno tanpa network permission,
@@ -473,8 +505,8 @@ async function unduhAudioInti(videoId, basisPath) {
     }
     if (cookiesFile()) {
         varian.push(
-            { pakaiCookie: true, client: '', format: 'bestaudio[abr<=160][protocol=https]/bestaudio[protocol=https]/best[protocol=https]' },
-            { pakaiCookie: true, client: 'web_safari', format: 'bestaudio[protocol*=m3u8]/best[protocol*=m3u8]' }
+            { pakaiCookie: true, client: clientUtama, format: formatUtama },
+            { pakaiCookie: true, client: clientUtama, format: 'bestaudio[protocol*=m3u8]/best[protocol*=m3u8]' }
         );
     }
     let galatTerakhir = null;
@@ -527,4 +559,4 @@ async function unduhAudioInti(videoId, basisPath) {
     throw galatTerakhir || new Error('Unduh audio gagal');
 }
 
-module.exports = { infoLagu: infoLagu, lupakan: lupakan, dapatkanBinary: dapatkanBinary, infoLaguBalap: infoLaguBalap, sisaCooldown: sisaCooldown, cookieSiap: cookieSiap, unduhAudio: unduhAudio, sabrSiap: sabrSiap, cooldownLevel: function () { return cooldownLevel; }, penggunaBaruAktif: function (ms) { return Date.now() - aktivitasPenggunaTerakhir < (ms || 60000); } };
+module.exports = { infoLagu: infoLagu, lupakan: lupakan, dapatkanBinary: dapatkanBinary, infoLaguBalap: infoLaguBalap, sisaCooldown: sisaCooldown, cookieSiap: cookieSiap, unduhAudio: unduhAudio, sabrSiap: sabrSiap, ejsSiap: ejsSiap, bgutilSiap: bgutilSiap, cooldownLevel: function () { return cooldownLevel; }, penggunaBaruAktif: function (ms) { return Date.now() - aktivitasPenggunaTerakhir < (ms || 60000); } };

@@ -104,8 +104,8 @@ app.get('/', (req, res) => {
 
 /* Health check ringan (tanpa resolve lagu) untuk cek deploy/rotasi */
 app.get('/health', (req, res) => {
-    const { sisaCooldown, cookieSiap, sabrSiap, cooldownLevel } = require('./ytdlp.js');
-    res.status(200).json({ ok: true, cooldownBotCheckDetik: sisaCooldown(), uptimeDetik: Math.floor(process.uptime()), cacheAudio: require('./audiocache.js').statistik(), cookieOpsionalSiap: cookieSiap(), sabrSiap: sabrSiap(), ytmusicapi: true, cooldownLevel: cooldownLevel() });
+    const { sisaCooldown, cookieSiap, sabrSiap, ejsSiap, bgutilSiap, cooldownLevel } = require('./ytdlp.js');
+    res.status(200).json({ ok: true, cooldownBotCheckDetik: sisaCooldown(), uptimeDetik: Math.floor(process.uptime()), cacheAudio: require('./audiocache.js').statistik(), cookieOpsionalSiap: cookieSiap(), sabrSiap: sabrSiap(), ejsSiap: ejsSiap(), bgutilSiap: bgutilSiap(), ytmusicapi: true, cooldownLevel: cooldownLevel() });
 });
 
 /* --------------------------------- Routes -------------------------------- */
