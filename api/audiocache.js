@@ -8,7 +8,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { Readable } = require('stream');
-const { pipeline } = require('stream/promises');
 
 function angkaEnv(nama, bawaan) {
     const n = parseInt(process.env[nama] || '', 10);
@@ -110,22 +109,46 @@ async function isiSatu(info) {
     const ext = EXT_VALID.test(info.ext || '') ? info.ext : 'webm';
     const tujuan = path.join(DIR, info.videoId + '.' + ext);
     const sementara = tujuan + '.part';
-    const h = Object.assign({}, info.headers || {});
-    const resp = await fetch(info.url, { headers: h });
-    if (!resp.ok || !resp.body) throw new Error('upstream ' + resp.status);
+    try { fs.unlinkSync(sementara); } catch (e) { /* abaikan */ }
+    /* Unduh per potongan Range 1 MB: GET penuh googlevideo di-throttle
+       sampai pengisian cache tidak selesai-selesai (terbukti 27 Des 2026,
+       cache tetap 0 lagu setelah 2 menit). Potongan Range tidak kena. */
+    const POTONG = 1024 * 1024;
+    let total = info.size || 0;
     let tertulis = 0;
-    const sumber = Readable.fromWeb(resp.body);
-    sumber.on('data', (d) => {
-        tertulis += d.length;
-        if (tertulis > MAKS_PER_LAGU) sumber.destroy(new Error('lewat batas per lagu'));
-    });
+    const out = fs.createWriteStream(sementara);
     try {
-        await pipeline(sumber, fs.createWriteStream(sementara));
+        while (!total || tertulis < total) {
+            const akhir = total ? Math.min(tertulis + POTONG, total) - 1 : tertulis + POTONG - 1;
+            const h = Object.assign({}, info.headers || {});
+            h.Range = 'bytes=' + tertulis + '-' + akhir;
+            const resp = await fetch(info.url, { headers: h, signal: AbortSignal.timeout(60000) });
+            if (!resp.ok && resp.status !== 206) throw new Error('upstream ' + resp.status);
+            const cr = resp.headers.get('content-range') || '';
+            const m = /\/(\d+)$/.exec(cr.trim());
+            if (m) total = parseInt(m[1], 10);
+            if (!resp.body) throw new Error('body kosong');
+            let potong = 0;
+            for await (const d of Readable.fromWeb(resp.body)) {
+                potong += d.length;
+                tertulis += d.length;
+                if (tertulis > MAKS_PER_LAGU) throw new Error('lewat batas per lagu');
+                if (!out.write(d)) await new Promise((r) => out.once('drain', r));
+            }
+            if (!potong) break;
+            if (resp.status === 200) break; // server abaikan Range: sudah utuh
+            if (!total) total = tertulis;
+        }
     } catch (e) {
+        out.destroy();
         try { fs.unlinkSync(sementara); } catch (err) { /* abaikan */ }
         throw e;
     }
-    if (!tertulis) { try { fs.unlinkSync(sementara); } catch (e) { /* abaikan */ } return; }
+    await new Promise((r) => out.end(r));
+    if (!tertulis || (total && tertulis !== total)) {
+        try { fs.unlinkSync(sementara); } catch (e) { /* abaikan */ }
+        return;
+    }
     fs.renameSync(sementara, tujuan);
     const lama = indeks.get(info.videoId);
     if (lama) totalByte -= lama.size;
