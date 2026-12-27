@@ -221,3 +221,17 @@ Menunggu gas Bos untuk deploy Railway.
   terverifikasi utuh di publik. Berhenti menembak IP; cookie akun
   khusus Bos (jalur aman terpisah) adalah langkah berikutnya bila
   cache saja belum cukup. Commit terakhir a819f62.
+- Perbaikan segmen 403 (27 Des 2026 malam, Bos lapor pesan menunggu
+  69 detik): root cause proxy Range googlevideo segmen kedua 403 +
+  fallback android_vr memicu cooldown. Jalur stream diganti unduh
+  utuh sekali via yt-dlp ke cache ephemeral lalu Range lokal.
+  Referensi PO Token Guide yt-dlp: client paksa lama bisa usang,
+  default kini tv_samsung/visionos/web (cookie: web_embedded/
+  tv_samsung/web), mweb/web_music butuh GVS PO token bgutil.
+  Varian cookie kena bot-check/403; yang menang tanpa cookie client
+  default, jadi cookie kini cadangan terakhir. Konkurensi resolve 1,
+  prewarm maks 2 lagu jeda 30 dtk. Bukti publik commit 62e9f97:
+  everything u are terunduh utuh 3.861.386 byte (dingin 34,1 dtk
+  karena varian gagal duluan), segmen 2-4 cache-audio 206,
+  putar ulang 1,08 dtk, seek 1,33 dtk, home/search/Mix 200
+  (Mix 25 lagu), cooldown 0. Delay dingin lagu baru tetap risiko.

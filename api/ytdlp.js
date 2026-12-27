@@ -299,11 +299,9 @@ async function infoLaguInti(videoId, paksa, client) {
     }
 
     let out = null;
-    /* Cookie akun khusus (bila terpasang) dipakai DULU: resolve tanpa
-       cookie bisa lolos tetapi URL googlevideo-nya ditolak 403 pada
-       segmen berikutnya (terbukti 27 Des 2026 malam). Tanpa cookie,
-       jalur PO token tetap jalan seperti sebelumnya. */
-    const urutanCookie = (!client && cookiesFile()) ? [true, false] : [false];
+    /* Tanpa cookie dulu (terbukti menang 27 Des 2026 malam); cookie
+       akun khusus hanya cadangan bila jalur PO token kena bot-check. */
+    const urutanCookie = (!client && cookiesFile()) ? [false, true] : [false];
     let galatTerakhir = null;
     for (const pakaiCookie of urutanCookie) {
         try { out = await cobaResolve(client || clientUtama, pakaiCookie); break; }
@@ -413,17 +411,19 @@ async function unduhAudioInti(videoId, basisPath) {
        2) cookie + web_safari + HLS (jalur fragmen, bukan googlevideo https)
        3) cookie + mweb,web_music + webm + PO token bgutil
        4) tanpa cookie + client default */
-    const varian = cookiesFile()
-        ? [
+    /* Terbukti 27 Des 2026 malam: varian cookie kena bot-check/403,
+       yang menang tanpa cookie client default. Cookie jadi cadangan
+       terakhir saja (mengurangi risiko akun + delay dingin). */
+    const varian = [
+        { pakaiCookie: false, client: '', format: 'bestaudio[protocol=https]/best[protocol=https]' },
+        { pakaiCookie: false, client: clientUtama, format: formatUtama }
+    ];
+    if (cookiesFile()) {
+        varian.push(
             { pakaiCookie: true, client: '', format: 'bestaudio[protocol=https]/best[protocol=https]' },
-            { pakaiCookie: true, client: 'web_safari', format: 'bestaudio[protocol*=m3u8]/best[protocol*=m3u8]' },
-            { pakaiCookie: true, client: clientUtama, format: formatUtama },
-            { pakaiCookie: false, client: '', format: 'bestaudio[protocol=https]/best[protocol=https]' }
-        ]
-        : [
-            { pakaiCookie: false, client: '', format: 'bestaudio[protocol=https]/best[protocol=https]' },
-            { pakaiCookie: false, client: clientUtama, format: formatUtama }
-        ];
+            { pakaiCookie: true, client: 'web_safari', format: 'bestaudio[protocol*=m3u8]/best[protocol*=m3u8]' }
+        );
+    }
     let galatTerakhir = null;
     for (const v of varian) {
         const pakaiCookie = v.pakaiCookie;
