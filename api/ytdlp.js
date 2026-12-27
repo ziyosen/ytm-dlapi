@@ -282,14 +282,14 @@ async function infoLaguInti(videoId, paksa, client) {
        Fallback = android_vr (tidak butuh PO token).
        Bisa diatur via YTDLP_PLAYER_CLIENTS / YTDLP_FALLBACK_CLIENT
        untuk tes terukur tanpa ubah kode. Tanpa cookie akun siapa pun. */
-    const clientUtama = process.env.YTDLP_PLAYER_CLIENTS || 'web_safari,mweb';
+    const clientUtama = process.env.YTDLP_PLAYER_CLIENTS || 'mweb,web_music';
     const clientFallback = process.env.YTDLP_FALLBACK_CLIENT || 'android_vr';
     async function cobaResolve(clientCoba) {
         const tambahan = clientCoba
             ? ['--extractor-args', 'youtube:player_client=' + clientCoba + ';fetch_pot=always']
             : [];
         return jalankan(
-            ['-J', '-f', process.env.YTDLP_FORMAT || 'bestaudio[ext=m4a][protocol=https]/bestaudio[protocol=https]/best[protocol=https]'].concat(argsDasar(), tambahan, [
+            ['-J', '-f', process.env.YTDLP_FORMAT || 'bestaudio[ext=webm][protocol=https]/bestaudio[protocol=https]/best[protocol=https]'].concat(argsDasar(), tambahan, [
                 'https://www.youtube.com/watch?v=' + videoId
             ])
         );
