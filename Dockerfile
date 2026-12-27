@@ -11,7 +11,7 @@ FROM brainicism/bgutil-ytdlp-pot-provider:2.0.2 AS potprovider
 FROM node:24-trixie-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl python3 python3-venv unzip \
  && python3 -m venv /opt/ytvenv \
- && /opt/ytvenv/bin/pip install --no-cache-dir -U "yt-dlp[default]" "yt-dlp-sabr-googlevideo==0.1.0" \
+ && /opt/ytvenv/bin/pip install --no-cache-dir -U "yt-dlp[default]" "yt-dlp-sabr-googlevideo==0.1.0" "ytmusicapi==1.12.5" \
  && ln -s /opt/ytvenv/bin/yt-dlp /usr/local/bin/yt-dlp \
  && curl -fsSL https://github.com/denoland/deno/releases/latest/download/deno-x86_64-unknown-linux-gnu.zip -o /tmp/deno.zip \
  && unzip -o /tmp/deno.zip -d /usr/local/bin && chmod 755 /usr/local/bin/deno && rm /tmp/deno.zip \

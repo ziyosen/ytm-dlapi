@@ -25,6 +25,7 @@ app.use(function (req, res, next) {
 const search = require('./search.js');
 const get = require('./get.js');
 const stream = require('./stream.js');
+const meta = require('./meta.js');
 
 // path.join WAJIB dipakai supaya tidak ada '..' di dalam path.
 // res.sendFile menolak path yang mengandung '..' (403 Forbidden).
@@ -104,10 +105,11 @@ app.get('/', (req, res) => {
 /* Health check ringan (tanpa resolve lagu) untuk cek deploy/rotasi */
 app.get('/health', (req, res) => {
     const { sisaCooldown, cookieSiap, sabrSiap, cooldownLevel } = require('./ytdlp.js');
-    res.status(200).json({ ok: true, cooldownBotCheckDetik: sisaCooldown(), uptimeDetik: Math.floor(process.uptime()), cacheAudio: require('./audiocache.js').statistik(), cookieOpsionalSiap: cookieSiap(), sabrSiap: sabrSiap(), cooldownLevel: cooldownLevel() });
+    res.status(200).json({ ok: true, cooldownBotCheckDetik: sisaCooldown(), uptimeDetik: Math.floor(process.uptime()), cacheAudio: require('./audiocache.js').statistik(), cookieOpsionalSiap: cookieSiap(), sabrSiap: sabrSiap(), ytmusicapi: true, cooldownLevel: cooldownLevel() });
 });
 
 /* --------------------------------- Routes -------------------------------- */
+app.use('/api/', meta);
 app.use('/api/', search);
 app.use('/api/get', get);
 app.use('/api/stream', stream);

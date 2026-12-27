@@ -408,3 +408,9 @@ Menunggu gas Bos untuk deploy Railway.
   Now Playing: shots/*codepen*.png (cover contoh lokal; sebagian
   cover asli fallback placeholder di headless Keira karena proxy,
   visual cover asli tetap perlu mata Bos di HP).
+
+## ytmusicapi (sigma67) — 27 Des 2026 malam
+- Integrasi metadata: search lagu/album, beranda section kurasi ID, radio watch-playlist, lirik, saran pencarian via `api/ytm_meta.py` + `api/meta.js`, cache metadata 30 menit, fallback endpoint lama.
+- ytmusicapi 1.12.5 (MIT) di venv container; TIDAK mengambil stream audio.
+- UI: pencarian meta-dulu, section beranda meta, panel Lirik di Now Playing.
+- Bahasa 'id' tidak didukung ytmusicapi; dipakai en + lokasi ID.

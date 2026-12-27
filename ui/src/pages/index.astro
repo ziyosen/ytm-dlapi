@@ -515,7 +515,7 @@ const title = 'Zeinth Music';
             <button type="button" class="pbtn" id="NpRepeat" aria-label="Ulangi lagu"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></svg></button>
           </div>
         </div>
-        <div class="queue"><h4>Berikutnya</h4><button type="button" class="chip" id="SleepBtn">Timer tidur: mati</button><div id="NpQueue"></div></div>
+        <div class="queue"><h4>Berikutnya</h4><button type="button" class="chip" id="SleepBtn">Timer tidur: mati</button> <button type="button" class="chip" id="LyricsBtn">Lirik</button><div id="NpLyrics" style="display:none;white-space:pre-line;max-height:40vh;overflow:auto;padding:12px 4px;line-height:1.7"></div><div id="NpQueue"></div></div>
       </div>
     </div>
   </div>
@@ -1232,10 +1232,11 @@ const title = 'Zeinth Music';
       html += '<h2 class="sect">Rekomendasi untukmu</h2><p class="sect-sub">Pilihan cepat — mulai radio dari lagu-lagu ini</p><div class="picks" id="HomePicks">' +
         (homeSongs.length ? homeSongs.map(function (t, i) { return pickRow(t, i, 'home'); }).join('')
           : '<div class="sk"></div><div class="sk"></div><div class="sk"></div>') + '</div>';
+      (window.__metaSections||[]).slice(1,3).forEach(function(sec,si){ html += '<h2 class="sect">'+esc(sec.title)+'</h2><div class="picks">'+sec.tracks.slice(0,9).map(function(t,i){return pickRow(t,i,'meta'+si);}).join('')+'</div>'; });
       Content.innerHTML = html;
       highlight();
       if (!homeSongs.length) {
-        fetch('/api/song/search?q=' + encodeURIComponent('lagu indonesia populer'))
+        fetch('/api/meta/home').then(function(r){if(!r.ok)throw 0;return r.json();}).then(function(d){var secs=(d.sections||[]).filter(function(x){return x.tracks&&x.tracks.length;});if(secs.length){homeSongs=secs[0].tracks.slice(0,12);window.__metaSections=secs;renderHome();}else throw 0;}).catch(function(){return fetch('/api/song/search?q=' + encodeURIComponent('lagu indonesia populer'))
           .then(function (r) { return r.json(); })
           .then(function (data) {
             homeSongs = (Array.isArray(data) ? data : []).slice(0, 12).map(function (s) {
@@ -1243,7 +1244,7 @@ const title = 'Zeinth Music';
             });
             var w = $('#HomePicks');
             if (w) renderHome();
-          })
+          });})
           .catch(function () {
             var w = $('#HomePicks');
             if (w) w.innerHTML = '<p class="status">Pilihan cepat belum bisa dimuat. Coba cari lagu di atas.</p>';
@@ -1342,10 +1343,11 @@ const title = 'Zeinth Music';
       if (!q) { $('#SearchBox').focus(); return; }
       if (looksLikeLink(q)) { bukaLink(q); return; }
       loading('Mencari “' + q + '”…');
-      var url = method === 'Album'
+      var urlMeta = '/api/meta/search?jenis=' + (method === 'Album' ? 'albums' : 'songs') + '&q=' + encodeURIComponent(q);
+      var urlLama = method === 'Album'
         ? '/api/album/search?q=' + encodeURIComponent(q)
         : '/api/song/search?q=' + encodeURIComponent(q);
-      fetch(url).then(function (r) { return r.json(); }).then(function (data) {
+      fetch(urlMeta).then(function(r){if(!r.ok)throw 0;return r.json();}).catch(function(){return fetch(urlLama).then(function(r){return r.json();});}).then(function (data) {
         if (!Array.isArray(data) || !data.length) { emptyState('Tidak ada hasil', 'Coba kata kunci lain untuk “' + q + '”.'); setStatus(''); return; }
         if (method === 'Album') renderAlbums(data, q); else renderSongs(data, q);
       }).catch(function(){ emptyState('Gagal mengambil data', 'Coba lagi sebentar, atau periksa koneksi ke server.'); setStatus(''); });
@@ -1405,6 +1407,7 @@ const title = 'Zeinth Music';
       var i = Number(el.getAttribute('data-q')), sumber = el.getAttribute('data-sumber');
       if (sumber === 'home') setQueue(homeSongs, i);
       else if (sumber === 'riwayat') setQueue(riwayat, i);
+      else if (sumber.indexOf('meta') === 0) setQueue(((window.__metaSections||[])[Number(sumber.slice(4))+1]||{}).tracks || [], i);
       else if (sumber === 'album') setQueue(albumTracks[Number(el.getAttribute('data-ai'))] || [], i);
       else setQueue(songResults, i);
     });
@@ -1439,7 +1442,16 @@ const title = 'Zeinth Music';
     $('#PlayerInfo').addEventListener('click', function(){ $('#NowPlaying').hidden = false; });
     $('#NpClose').addEventListener('click', function(){ $('#NowPlaying').hidden = true; });
     var sleepMenit = 0, sleepTimer = null;
-    $('#SleepBtn').addEventListener('click', function () {
+    $('#LyricsBtn').addEventListener('click', function () {
+        var box = $('#NpLyrics');
+        if (box.style.display !== 'none') { box.style.display = 'none'; return; }
+        box.style.display = 'block'; box.textContent = 'Memuat lirik…';
+        var t = queue[qIndex]; if (!t) { box.textContent = 'Belum ada lagu.'; return; }
+        fetch('/api/meta/lyrics/' + encodeURIComponent(t.videoId)).then(function(r){return r.json();}).then(function(d){
+          box.textContent = (d && d.lyrics) ? d.lyrics : 'Lirik tidak tersedia untuk lagu ini.';
+        }).catch(function(){ box.textContent = 'Lirik belum bisa diambil.'; });
+      });
+      $('#SleepBtn').addEventListener('click', function () {
       var pilihan = [0, 15, 30, 45, 60];
       sleepMenit = pilihan[(pilihan.indexOf(sleepMenit) + 1) % pilihan.length];
       if (sleepTimer) { clearTimeout(sleepTimer); sleepTimer = null; }
