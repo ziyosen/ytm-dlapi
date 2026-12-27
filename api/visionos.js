@@ -4,8 +4,40 @@
    dan tanpa PO token, dan URL-nya dilayani sampai habis. Client
    android_vr/mweb terbukti dicap googlevideo hanya 1 MiB pertama.
    Modul ini hanya resolve; proxy Range tetap di stream.js. */
+const crypto = require('crypto');
 const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 ' +
     '(KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+
+/* Auth opsional dari secret YTDLP_COOKIES (cookies.txt Netscape atau
+   header k=v): Cookie + Authorization SAPISIDHASH, pola InnerTube
+   signed-in. Nilai cookie tidak pernah dilog/dikirim ke publik. */
+function authCookie() {
+    const mentah = (process.env.YTDLP_COOKIES || '').trim();
+    if (!mentah) return null;
+    const pasangan = new Map();
+    if (mentah.includes('\t')) {
+        for (const baris of mentah.replace(/\\n/g, '\n').split('\n')) {
+            const kolom = baris.split('\t');
+            if (kolom.length >= 7 && /youtube\.com$/.test(kolom[0].replace(/^\./, ''))) {
+                pasangan.set(kolom[5], kolom[6]);
+            }
+        }
+    } else {
+        for (const bagian of mentah.split(';')) {
+            const i = bagian.indexOf('=');
+            if (i > 0) pasangan.set(bagian.slice(0, i).trim(), bagian.slice(i + 1).trim());
+        }
+    }
+    const sapisid = pasangan.get('SAPISID') || pasangan.get('__Secure-3PAPISID');
+    if (!sapisid || !pasangan.size) return null;
+    const ts = Math.floor(Date.now() / 1000);
+    const hash = crypto.createHash('sha1')
+        .update(ts + ' ' + sapisid + ' https://www.youtube.com').digest('hex');
+    return {
+        cookie: [...pasangan.entries()].map(function (e) { return e[0] + '=' + e[1]; }).join('; '),
+        authorization: 'SAPISIDHASH ' + ts + '_' + hash
+    };
+}
 
 const cache = new Map();
 const TTL = 45 * 60 * 1000;
@@ -33,15 +65,22 @@ async function infoVisionos(videoId) {
         racyCheckOk: true,
         contentCheckOk: true
     };
+    const auth = authCookie();
+    const headers = {
+        'Content-Type': 'application/json',
+        'User-Agent': UA,
+        'X-YouTube-Client-Name': '101',
+        'X-YouTube-Client-Version': '0.1',
+        'Origin': 'https://www.youtube.com',
+        'X-Origin': 'https://www.youtube.com'
+    };
+    if (auth) {
+        headers.Cookie = auth.cookie;
+        headers.Authorization = auth.authorization;
+    }
     const resp = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
         method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'User-Agent': UA,
-            'X-YouTube-Client-Name': '101',
-            'X-YouTube-Client-Version': '0.1',
-            'Origin': 'https://www.youtube.com'
-        },
+        headers: headers,
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(20000)
     });
