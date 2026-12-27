@@ -16,11 +16,12 @@ const { spawn, spawnSync } = require('child_process');
 const URL_BIN = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux';
 
 /*
-  Dukungan cookies & proxy (WAJIB di Vercel):
-  YouTube memblokir IP datacenter (Vercel dsb.) dengan "Sign in to confirm
-  you're not a bot". Solusi resmi yt-dlp: cookies.txt dari akun Google yang
-  sudah login. Isi env var YTDLP_COOKIES dengan isi cookies.txt (atau
-  YTDLP_COOKIES_FILE = path file), dan opsional YTDLP_PROXY.
+  Dukungan cookie OPSIONAL (akun khusus, BUKAN akun utama):
+  hanya dari env/secret Railway YTDLP_COOKIES (isi cookies.txt) atau
+  YTDLP_COOKIES_FILE (path secret file). Tidak pernah dari chat/repo/log.
+  Cookie hanya dipakai sebagai percobaan terakhir bila resolve TANPA
+  cookie kena bot-check; tanpa cookie pun jalur utama tetap jalan
+  (PO token bgutil). Akun cookie tetap berisiko dibatasi YouTube.
 */
 const COOKIES_ENV = process.env.YTDLP_COOKIES || '';
 const COOKIES_FILE_ENV = process.env.YTDLP_COOKIES_FILE || '';
@@ -59,7 +60,7 @@ const BAWAAN = path.join(__dirname, '..', 'bin', 'yt-dlp');
 const TMP_BIN = path.join(os.tmpdir(), 'yt-dlp-bin');
 
 /* Argumen dasar: tanpa cache, tanpa playlist, timeout wajar */
-function argsDasar() {
+function argsDasar(pakaiCookie) {
     const a = [
         '--no-warnings',
         '--no-playlist',
@@ -81,8 +82,10 @@ function argsDasar() {
     if (process.env.YTDLP_NO_CHECK_CERT === '1') a.push('--no-check-certificate');
     // Plugin PO token provider (bgutil) di container yang sama.
     if (process.env.YTDLP_PLUGIN_DIRS) a.push('--plugin-dirs', process.env.YTDLP_PLUGIN_DIRS);
-    const cf = cookiesFile();
-    if (cf) { a.push('--cookies', cf); }
+    if (pakaiCookie) {
+        const cf = cookiesFile();
+        if (cf) { a.push('--cookies', cf); }
+    }
     if (PROXY_ENV) { a.push('--proxy', PROXY_ENV); }
     return a;
 }
@@ -284,12 +287,12 @@ async function infoLaguInti(videoId, paksa, client) {
        untuk tes terukur tanpa ubah kode. Tanpa cookie akun siapa pun. */
     const clientUtama = process.env.YTDLP_PLAYER_CLIENTS || 'mweb,web_music';
     const clientFallback = process.env.YTDLP_FALLBACK_CLIENT || 'android_vr';
-    async function cobaResolve(clientCoba) {
+    async function cobaResolve(clientCoba, pakaiCookie) {
         const tambahan = clientCoba
             ? ['--extractor-args', 'youtube:player_client=' + clientCoba + ';fetch_pot=always']
             : [];
         return jalankan(
-            ['-J', '-f', process.env.YTDLP_FORMAT || 'bestaudio[ext=webm][protocol=https]/bestaudio[protocol=https]/best[protocol=https]'].concat(argsDasar(), tambahan, [
+            ['-J', '-f', process.env.YTDLP_FORMAT || 'bestaudio[ext=webm][protocol=https]/bestaudio[protocol=https]/best[protocol=https]'].concat(argsDasar(pakaiCookie), tambahan, [
                 'https://www.youtube.com/watch?v=' + videoId
             ])
         );
@@ -297,14 +300,19 @@ async function infoLaguInti(videoId, paksa, client) {
 
     let out = null;
     try {
-        out = await cobaResolve(client || clientUtama);
+        out = await cobaResolve(client || clientUtama, false);
     } catch (e1) {
         if (client) {
             if (iniBotCheck(e1 && e1.message)) { cooldownSampai = Date.now() + COOLDOWN_MS; throw errorCooldown(); }
             throw e1;
         }
-        try {
-            out = await cobaResolve(clientFallback);
+        // Bot-check tanpa cookie + cookie opsional tersedia: satu kali
+        // coba client utama DENGAN cookie sebelum fallback/cooldown.
+        if (iniBotCheck(e1 && e1.message) && cookiesFile()) {
+            try { out = await cobaResolve(clientUtama, true); } catch (eC) { /* lanjut fallback */ }
+        }
+        if (!out) try {
+            out = await cobaResolve(clientFallback, false);
         } catch (e2) {
             if (iniBotCheck(e1 && e1.message) || iniBotCheck(e2 && e2.message)) {
                 cooldownSampai = Date.now() + COOLDOWN_MS;
@@ -375,4 +383,5 @@ function infoLagu(videoId, paksa, client) {
     return resolveSekali(videoId, paksa, client);
 }
 
-module.exports = { infoLagu: infoLagu, lupakan: lupakan, dapatkanBinary: dapatkanBinary, infoLaguBalap: infoLaguBalap, sisaCooldown: sisaCooldown };
+function cookieSiap() { try { return !!cookiesFile(); } catch (e) { return false; } }
+module.exports = { infoLagu: infoLagu, lupakan: lupakan, dapatkanBinary: dapatkanBinary, infoLaguBalap: infoLaguBalap, sisaCooldown: sisaCooldown, cookieSiap: cookieSiap };

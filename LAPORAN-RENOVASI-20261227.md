@@ -188,3 +188,22 @@ Menunggu gas Bos untuk deploy Railway.
   statistik cache, search Hindia 200. Stream dingin lokal 502 dalam
   7,4 dtk (IP mesin Keira tanpa PO provider lokal; bukan bug cache —
   di Railway PO provider jalan). Bukti cache publik menyusul deploy.
+- Perbaikan isi cache: GET penuh googlevideo di-throttle (cache tetap
+  0 lagu setelah 2 menit di Railway) -> unduh per potongan Range 1 MB
+  (commit 69bd056). Bukti publik setelah deploy: home 200 0,93 dtk;
+  stream dingin Zq1Jg0H5fzc 206 x-sumber stream 9,19 dtk, cache
+  langsung terisi 1 lagu 3.861.386 byte; putar ulang 206
+  x-sumber cache-audio 1,21 dtk byte identik; seek tengah cache 206
+  1,38 dtk; prepare ter-cache ok cached:true 1,34 dtk (baseline
+  jaringan Keira ~1 dtk); search 200; Mix 200 25 lagu. Prewarm
+  Pilihan cepat terbukti: cache tumbuh 1->6 lagu 26,3 MB bertahap,
+  lagu populer n8rLISm84_k akhirnya 206 cache-audio 1,22 dtk.
+  Cache ephemeral: hilang saat redeploy/restart, lagu dingin pertama
+  tetap resolve 6-10 dtk.
+- Cookie opsional aman (tawaran Bos akun Google lain khusus, bukan
+  akun utama): dibaca hanya dari env/secret Railway YTDLP_COOKIES
+  atau YTDLP_COOKIES_FILE, tidak pernah dari chat/repo/log, file
+  ditulis mode 600. Hanya dipakai satu kali bila resolve tanpa
+  cookie kena bot-check; fallback tanpa cookie tetap jalan.
+  /health melaporkan cookieOpsionalSiap (boolean saja). Belum ada
+  cookie terpasang; parent memandu jalur aman terpisah bila perlu.
