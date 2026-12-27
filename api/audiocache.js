@@ -98,7 +98,7 @@ async function prosesAntreIsi() {
     mengisi = true;
     while (antreIsi.length) {
         const info = antreIsi.shift();
-        try { await isiSatu(info); } catch (e) { /* gagal isi = tetap streaming biasa */ }
+        try { await isiSatu(info); } catch (e) { console.warn('cache audio gagal isi', info.videoId, String(e && e.message || e).slice(0, 120)); }
         sedangIsi.delete(info.videoId);
     }
     mengisi = false;
@@ -113,7 +113,7 @@ async function isiSatu(info) {
     /* Unduh per potongan Range 1 MB: GET penuh googlevideo di-throttle
        sampai pengisian cache tidak selesai-selesai (terbukti 27 Des 2026,
        cache tetap 0 lagu setelah 2 menit). Potongan Range tidak kena. */
-    const POTONG = 1024 * 1024;
+    const POTONG = 256 * 1024;
     let total = info.size || 0;
     let tertulis = 0;
     const out = fs.createWriteStream(sementara);
@@ -122,7 +122,7 @@ async function isiSatu(info) {
             const akhir = total ? Math.min(tertulis + POTONG, total) - 1 : tertulis + POTONG - 1;
             const h = Object.assign({}, info.headers || {});
             h.Range = 'bytes=' + tertulis + '-' + akhir;
-            const resp = await fetch(info.url, { headers: h, signal: AbortSignal.timeout(60000) });
+            const resp = await fetch(info.url, { headers: h, signal: AbortSignal.timeout(30000) });
             if (!resp.ok && resp.status !== 206) throw new Error('upstream ' + resp.status);
             const cr = resp.headers.get('content-range') || '';
             const m = /\/(\d+)$/.exec(cr.trim());
