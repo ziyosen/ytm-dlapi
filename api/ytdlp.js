@@ -378,9 +378,16 @@ function sisaCooldown() {
 }
 
 /* API publik: cek cache -> inflight dedupe -> resolve baru. */
-function infoLagu(videoId, paksa, client) {
+function infoLagu(videoId, paksa, client, segarkanBilaTua) {
     if (!client) {
         const c = cache.get(videoId + '|');
+        /* Penghangat berkala: resolve di-refresh SEBELUM kedaluwarsa
+           (umur > 30 mnt dari TTL 45 mnt) supaya klik pengguna tidak
+           menanggung resolve dingin. Gagal refresh -> cache lama tetap
+           dipakai selama belum kedaluwarsa. */
+        if (segarkanBilaTua && c && Date.now() - c.at > 30 * 60 * 1000 && sisaCooldown() === 0) {
+            return resolveSekali(videoId, true, '').catch(function () { return c.data; });
+        }
         if (c && Date.now() - c.at < TTL && !paksa) {
             cache.delete(videoId + '|'); cache.set(videoId + '|', c); // LRU
             return Promise.resolve(c.data);

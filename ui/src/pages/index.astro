@@ -8,6 +8,12 @@ const title = 'Zeinth Music';
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#030303" />
   <meta name="description" content="Zeinth Music — cari lagu dan album, tempel link playlist atau mix radio, dengarkan streaming online." />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Zeinth Music" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Roboto+Flex:opsz,wght@8..144,600;8..144,700&display=swap" rel="stylesheet" />
@@ -402,6 +408,66 @@ const title = 'Zeinth Music';
       try { localStorage.setItem('zeinth-riwayat', JSON.stringify(riwayat)); } catch (e) {}
     }
 
+    /* ===== BACKGROUND PLAYBACK (Media Session) =====
+       Metadata + state + handler lengkap supaya kontrol notifikasi/
+       lock screen jalan dan browser HP mempertahankan sesi audio
+       saat tab tidak aktif / layar mati (sejauh diizinkan HP+browser;
+       browser ditutup total tetap menghentikan pemutaran web). */
+    var posisiStateTerakhir = 0;
+    function sinkronMediaSession() {
+      if (!('mediaSession' in navigator)) return;
+      try {
+        navigator.mediaSession.playbackState = AudioEl.paused ? 'paused' : 'playing';
+        var d = AudioEl.duration;
+        if (isFinite(d) && d > 0 && 'setPositionState' in navigator.mediaSession) {
+          navigator.mediaSession.setPositionState({
+            duration: d,
+            playbackRate: AudioEl.playbackRate || 1,
+            position: Math.min(Math.max(AudioEl.currentTime || 0, 0), d)
+          });
+        }
+      } catch (e) {}
+    }
+    function pasangMediaSession() {
+      if (!('mediaSession' in navigator)) return;
+      var ms = navigator.mediaSession;
+      function pasang(nama, fn) { try { ms.setActionHandler(nama, fn); } catch (e) {} }
+      pasang('play', function () { var p = AudioEl.play(); if (p && p.catch) p.catch(function(){}); });
+      pasang('pause', function () { AudioEl.pause(); });
+      pasang('previoustrack', prevTrack);
+      pasang('nexttrack', nextTrack);
+      pasang('seekbackward', function (d) {
+        AudioEl.currentTime = Math.max(0, AudioEl.currentTime - ((d && d.seekOffset) || 10));
+        sinkronMediaSession();
+      });
+      pasang('seekforward', function (d) {
+        var dur = AudioEl.duration || Infinity;
+        AudioEl.currentTime = Math.min(dur, AudioEl.currentTime + ((d && d.seekOffset) || 10));
+        sinkronMediaSession();
+      });
+      pasang('seekto', function (d) {
+        if (!d || typeof d.seekTime !== 'number') return;
+        if (d.fastSeek && AudioEl.fastSeek) AudioEl.fastSeek(d.seekTime);
+        else AudioEl.currentTime = d.seekTime;
+        sinkronMediaSession();
+      });
+      pasang('stop', function () {
+        AudioEl.pause();
+        try { AudioEl.currentTime = 0; } catch (e) {}
+        try { ms.playbackState = 'none'; } catch (e) {}
+      });
+    }
+    pasangMediaSession();
+    /* Tab disembunyikan / layar mati BUKAN perintah pause. Hanya
+       sinkronkan state ke OS; audio dibiarkan jalan. */
+    document.addEventListener('visibilitychange', function () { sinkronMediaSession(); });
+    window.addEventListener('pagehide', function () { sinkronMediaSession(); });
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('/sw.js').catch(function(){});
+      });
+    }
+
     function setQueue(list, start) {
       queue = list.slice(); failStreak = 0; prefetchedFor = -1;
       playAt(Math.min(Math.max(start || 0, 0), queue.length - 1));
@@ -572,9 +638,13 @@ const title = 'Zeinth Music';
     }
     AudioEl.addEventListener('error', tanganiError);
     AudioEl.addEventListener('waiting', function(){ if (AudioEl.duration) setStatus('Buffering…'); });
-    AudioEl.addEventListener('play', function(){ $('#PlayBtn').innerHTML = ICON_PAUSE; $('#NpPlay').innerHTML = ICON_PAUSE; });
-    AudioEl.addEventListener('pause', function(){ $('#PlayBtn').innerHTML = ICON_PLAY; $('#NpPlay').innerHTML = ICON_PLAY; });
-    AudioEl.addEventListener('loadedmetadata', function(){ $('#NpDur').textContent = fmt(AudioEl.duration); });
+    AudioEl.addEventListener('play', function(){ $('#PlayBtn').innerHTML = ICON_PAUSE; $('#NpPlay').innerHTML = ICON_PAUSE; sinkronMediaSession(); });
+    AudioEl.addEventListener('pause', function(){ $('#PlayBtn').innerHTML = ICON_PLAY; $('#NpPlay').innerHTML = ICON_PLAY; sinkronMediaSession(); });
+    AudioEl.addEventListener('loadedmetadata', function(){ $('#NpDur').textContent = fmt(AudioEl.duration); sinkronMediaSession(); });
+    AudioEl.addEventListener('seeked', sinkronMediaSession);
+    AudioEl.addEventListener('ratechange', sinkronMediaSession);
+    AudioEl.addEventListener('playing', sinkronMediaSession);
+    AudioEl.addEventListener('waiting', sinkronMediaSession);
     AudioEl.addEventListener('timeupdate', function(){
       if (AudioEl.currentTime > posisiTerakhir) posisiTerakhir = AudioEl.currentTime;
       prefetchNext();
@@ -586,6 +656,7 @@ const title = 'Zeinth Music';
       $('#NpSeek').value = (AudioEl.currentTime / d) * 1000;
       $('#NpCur').textContent = fmt(AudioEl.currentTime);
       $('#TimeLabel').textContent = fmt(AudioEl.currentTime) + ' / ' + fmt(d);
+      if (Date.now() - posisiStateTerakhir > 5000) { posisiStateTerakhir = Date.now(); sinkronMediaSession(); }
     });
 
     function updateBar(t) {
@@ -601,10 +672,7 @@ const title = 'Zeinth Music';
             title: t.title || '', artist: t.artist || '', album: t.album || '',
             artwork: thumb(t) ? [{ src: thumb(t), sizes: '512x512', type: 'image/jpeg' }] : []
           });
-          navigator.mediaSession.setActionHandler('play', function(){ AudioEl.play(); });
-          navigator.mediaSession.setActionHandler('pause', function(){ AudioEl.pause(); });
-          navigator.mediaSession.setActionHandler('previoustrack', prevTrack);
-          navigator.mediaSession.setActionHandler('nexttrack', nextTrack);
+          sinkronMediaSession();
         } catch (e) {}
       }
     }

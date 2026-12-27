@@ -136,7 +136,7 @@ const ID_KOLEKSI = /^[A-Za-z0-9_-]{8,80}$/;
 const cacheKoleksi = new Map();
 async function koleksiCached(kunci, fn) {
     const c = cacheKoleksi.get(kunci);
-    if (c && Date.now() - c.at < 10 * 60 * 1000) return c.data;
+    if (c && Date.now() - c.at < 30 * 60 * 1000) return c.data;
     const data = await fn();
     cacheKoleksi.set(kunci, { at: Date.now(), data });
     if (cacheKoleksi.size > 100) cacheKoleksi.delete(cacheKoleksi.keys().next().value);

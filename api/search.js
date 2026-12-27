@@ -36,7 +36,7 @@ function artistName(x) {
 /* Cache hasil pencarian bersama (10 menit) + dedupe inflight:
    kata kunci populer tidak menembak YouTube berulang saat ramai. */
 const cacheCari = new Map();
-const TTL_CARI = 10 * 60 * 1000;
+const TTL_CARI = 30 * 60 * 1000;
 function cariCached(kunci, fn) {
     const c = cacheCari.get(kunci);
     if (c && Date.now() - c.at < TTL_CARI) return Promise.resolve(c.data);
@@ -89,7 +89,7 @@ router.get('/song/search', function (req, res) {
             // Pilihan cepat halaman depan: hangatkan cache bertahap
             // (jeda + hormat cooldown di audiocache.prewarm).
             if (q.toLowerCase() === 'lagu indonesia populer') {
-                audioCache.prewarm((list || []).slice(0, 6).map(function (s) { return s.videoId; }));
+                audioCache.prewarm((list || []).slice(0, 4).map(function (s) { return s.videoId; }));
             }
             res.setHeader('Cache-Control', 'public, max-age=60');
             res.status(200).json((list || []).slice(0, 30).map(function (s) {

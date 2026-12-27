@@ -16,7 +16,7 @@ function angkaEnv(nama, bawaan) {
 const DIR = process.env.AUDIO_CACHE_DIR || path.join(os.tmpdir(), 'zeinth-audio-cache');
 const MAKS_TOTAL = angkaEnv('AUDIO_CACHE_MAX_MB', 512) * 1024 * 1024;
 const MAKS_PER_LAGU = angkaEnv('AUDIO_CACHE_SONG_MAX_MB', 25) * 1024 * 1024;
-const TTL_MS = angkaEnv('AUDIO_CACHE_TTL_HOURS', 12) * 3600 * 1000;
+const TTL_MS = angkaEnv('AUDIO_CACHE_TTL_HOURS', 72) * 3600 * 1000; // 3 hari, LRU 512MB tetap membatasi
 const ID_VALID = /^[A-Za-z0-9_-]{11}$/;
 const EXT_VALID = /^[a-z0-9]{2,5}$/;
 
@@ -75,6 +75,9 @@ function ambil(videoId) {
         if (!st.isFile() || st.size !== e.size) { hapusEntri(videoId); return null; }
     } catch (err) { hapusEntri(videoId); return null; }
     indeks.delete(videoId); indeks.set(videoId, e); // jadi paling baru
+    /* TTL geser: lagu populer yang terus diputar tidak kedaluwarsa
+       di tengah jalan (cache jangan sampai dingin). */
+    e.at = Date.now();
     return e;
 }
 
@@ -208,7 +211,7 @@ function pastikan(videoId, pengunduh) {
    hormat cooldown bot-check. Dipakai untuk Pilihan cepat halaman depan. */
 let prewarmJalan = false;
 function prewarm(videoIds, jedaMs) {
-    const ids = (videoIds || []).filter((id) => ID_VALID.test(id || '')).slice(0, 2);
+    const ids = (videoIds || []).filter((id) => ID_VALID.test(id || '')).slice(0, 4);
     if (!ids.length || prewarmJalan) return;
     prewarmJalan = true;
     (async function () {
@@ -219,9 +222,9 @@ function prewarm(videoIds, jedaMs) {
             try {
                 // Resolve URL saja; file terisi tee-cache saat diputar.
                 // Unduh utuh terbukti memicu bot-check (27 Des 2026).
-                await infoLagu(id, false, '');
+                await infoLagu(id, false, '', true);
             } catch (e) { break; } // bot-check/gagal: berhenti, bukan burst
-            await new Promise((r) => setTimeout(r, jedaMs || 30000));
+            await new Promise((r) => setTimeout(r, jedaMs || 45000));
         }
         prewarmJalan = false;
     })().catch(function () { prewarmJalan = false; });
@@ -229,7 +232,7 @@ function prewarm(videoIds, jedaMs) {
 
 function statistik() {
     pastikanDir();
-    return { lagu: indeks.size, byte: totalByte, maksByte: MAKS_TOTAL, maksPerLaguByte: MAKS_PER_LAGU, ttlJam: TTL_MS / 3600000 };
+    return { lagu: indeks.size, byte: totalByte, maksByte: MAKS_TOTAL, maksPerLaguByte: MAKS_PER_LAGU, ttlJam: TTL_MS / 3600000, prewarmBerkalaMenit: 20 };
 }
 
 /* Tee-cache: byte yang mengalir ke pendengar ditulis ke file .part pada

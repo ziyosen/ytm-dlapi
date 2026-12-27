@@ -112,8 +112,16 @@ app.use('/api/', search);
 app.use('/api/get', get);
 app.use('/api/stream', stream);
 
+/* Penghangat cache berkala: cache jangan sampai dingin (20 mnt). */
+try { require('./penghangat.js').mulaiPenghangat(); } catch (e) {}
+
 /* ------------------------------- File statis ----------------------------- */
-app.use(express.static(FRONTEND));
+app.use(express.static(FRONTEND, {
+    setHeaders: function (res, filePath) {
+        if (filePath.endsWith('sw.js')) res.setHeader('Cache-Control', 'no-cache');
+        if (filePath.endsWith('.webmanifest')) res.setHeader('Content-Type', 'application/manifest+json');
+    }
+}));
 
 /* --------------------------------- Export -------------------------------- */
 // Vercel membutuhkan app-nya di-export. JANGAN pakai app.listen() di sini.
