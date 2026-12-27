@@ -170,22 +170,54 @@ async function isiSatu(info) {
     eviksi();
 }
 
-/* Prewarm bertahap: resolve+isi satu per satu dengan jeda, berhenti
+/* Pastikan lagu ada di cache file: unduh utuh sekali via yt-dlp
+   (pengunduh disuntik dari stream.js supaya tidak sirkular), dedupe
+   per lagu. Hasil unduhan didaftarkan ke indeks LRU. */
+const inflightPastikan = new Map();
+function pathUnduh(videoId) {
+    pastikanDir();
+    return path.join(DIR, videoId + '.unduh');
+}
+function daftarkan(videoId, file, ext, size) {
+    const lama = indeks.get(videoId);
+    if (lama) totalByte -= lama.size;
+    indeks.delete(videoId);
+    indeks.set(videoId, { file, size, ext, at: Date.now() });
+    totalByte += size;
+    eviksi();
+    return indeks.get(videoId);
+}
+function pastikan(videoId, pengunduh) {
+    const ada = ambil(videoId);
+    if (ada) return Promise.resolve(ada);
+    const jalan = inflightPastikan.get(videoId);
+    if (jalan) return jalan;
+    const p = (async function () {
+        const hasil = await pengunduh(videoId, pathUnduh(videoId));
+        const ext = EXT_VALID.test(hasil.ext || '') ? hasil.ext : 'webm';
+        const tujuan = path.join(DIR, videoId + '.' + ext);
+        if (hasil.file !== tujuan) fs.renameSync(hasil.file, tujuan);
+        return daftarkan(videoId, tujuan, ext, hasil.size);
+    })();
+    inflightPastikan.set(videoId, p);
+    p.then(function () { inflightPastikan.delete(videoId); }, function () { inflightPastikan.delete(videoId); });
+    return p;
+}
+
+/* Prewarm bertahap: unduh utuh satu per satu dengan jeda, berhenti
    hormat cooldown bot-check. Dipakai untuk Pilihan cepat halaman depan. */
 let prewarmJalan = false;
 function prewarm(videoIds, jedaMs) {
-    const ids = (videoIds || []).filter((id) => ID_VALID.test(id || '')).slice(0, 8);
+    const ids = (videoIds || []).filter((id) => ID_VALID.test(id || '')).slice(0, 4);
     if (!ids.length || prewarmJalan) return;
     prewarmJalan = true;
     (async function () {
-        const { infoLagu, sisaCooldown } = require('./ytdlp.js');
+        const { unduhAudio, sisaCooldown } = require('./ytdlp.js');
         for (const id of ids) {
             if (ambil(id)) continue;
             if (sisaCooldown() > 0) break; // jangan tembak saat cooldown
             try {
-                // Hangatkan cache URL saja; file audio terisi lewat
-                // tee-cache saat lagu benar-benar diputar.
-                await infoLagu(id, false, '');
+                await pastikan(id, unduhAudio);
             } catch (e) { break; } // bot-check/gagal: berhenti, bukan burst
             await new Promise((r) => setTimeout(r, jedaMs || 15000));
         }
@@ -239,4 +271,4 @@ function catatSegmen(videoId, total, ext, mulai, akhir) {
         }
     };
 }
-module.exports = { ambil, jadwalkanIsi, prewarm, statistik, catatSegmen, _indeks: indeks };
+module.exports = { ambil, jadwalkanIsi, prewarm, statistik, catatSegmen, pastikan, pathUnduh, daftarkan, _indeks: indeks };

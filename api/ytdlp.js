@@ -299,27 +299,26 @@ async function infoLaguInti(videoId, paksa, client) {
     }
 
     let out = null;
-    try {
-        out = await cobaResolve(client || clientUtama, false);
-    } catch (e1) {
-        if (client) {
-            if (iniBotCheck(e1 && e1.message)) { cooldownSampai = Date.now() + COOLDOWN_MS; throw errorCooldown(); }
-            throw e1;
+    /* Cookie akun khusus (bila terpasang) dipakai DULU: resolve tanpa
+       cookie bisa lolos tetapi URL googlevideo-nya ditolak 403 pada
+       segmen berikutnya (terbukti 27 Des 2026 malam). Tanpa cookie,
+       jalur PO token tetap jalan seperti sebelumnya. */
+    const urutanCookie = (!client && cookiesFile()) ? [true, false] : [false];
+    let galatTerakhir = null;
+    for (const pakaiCookie of urutanCookie) {
+        try { out = await cobaResolve(client || clientUtama, pakaiCookie); break; }
+        catch (e) { galatTerakhir = e; }
+    }
+    if (!out && !client) {
+        try { out = await cobaResolve(clientFallback, false); }
+        catch (e2) { galatTerakhir = e2; }
+    }
+    if (!out) {
+        if (iniBotCheck(galatTerakhir && galatTerakhir.message)) {
+            cooldownSampai = Date.now() + COOLDOWN_MS;
+            throw errorCooldown();
         }
-        // Bot-check tanpa cookie + cookie opsional tersedia: satu kali
-        // coba client utama DENGAN cookie sebelum fallback/cooldown.
-        if (iniBotCheck(e1 && e1.message) && cookiesFile()) {
-            try { out = await cobaResolve(clientUtama, true); } catch (eC) { /* lanjut fallback */ }
-        }
-        if (!out) try {
-            out = await cobaResolve(clientFallback, false);
-        } catch (e2) {
-            if (iniBotCheck(e1 && e1.message) || iniBotCheck(e2 && e2.message)) {
-                cooldownSampai = Date.now() + COOLDOWN_MS;
-                throw errorCooldown();
-            }
-            throw e2;
-        }
+        throw galatTerakhir || new Error('Resolve gagal');
     }
     if (!out) throw new Error('Resolve gagal');
 
@@ -384,4 +383,69 @@ function infoLagu(videoId, paksa, client) {
 }
 
 function cookieSiap() { try { return !!cookiesFile(); } catch (e) { return false; } }
-module.exports = { infoLagu: infoLagu, lupakan: lupakan, dapatkanBinary: dapatkanBinary, infoLaguBalap: infoLaguBalap, sisaCooldown: sisaCooldown, cookieSiap: cookieSiap };
+
+/* ===== UNDUH UTUH KE CACHE (jalur utama sejak 27 Des 2026 malam) =====
+   Proxy segmen Range ke googlevideo terbukti rapuh: segmen pertama 206,
+   segmen kedua 403, lalu fallback resolve memicu cooldown bot-check.
+   yt-dlp sendiri yang mengunduh utuh sekali (chunk HTTP 1 MB, cookie
+   akun khusus bila ada, PO token bgutil) ke file cache ephemeral;
+   sesudah itu semua Range dilayani lokal, kebal 403/cooldown.
+   Dedupe + semaphore + cooldown yang sama dengan resolve. */
+const inflightUnduh = new Map();
+function unduhAudio(videoId, basisPath) {
+    const ada = inflightUnduh.get(videoId);
+    if (ada) return ada;
+    const p = denganSlot(function () { return unduhAudioInti(videoId, basisPath); });
+    inflightUnduh.set(videoId, p);
+    p.then(function () { inflightUnduh.delete(videoId); }, function () { inflightUnduh.delete(videoId); });
+    return p;
+}
+
+async function unduhAudioInti(videoId, basisPath) {
+    if (Date.now() < cooldownSampai) throw errorCooldown();
+    const clientUtama = process.env.YTDLP_PLAYER_CLIENTS || 'mweb,web_music';
+    const format = process.env.YTDLP_FORMAT || 'bestaudio[ext=webm][protocol=https]/bestaudio[protocol=https]/best[protocol=https]';
+    const urutanCookie = cookiesFile() ? [true, false] : [false];
+    let galatTerakhir = null;
+    for (const pakaiCookie of urutanCookie) {
+        // Bersihkan sisa percobaan sebelumnya (file utuh/.part).
+        try {
+            const dir = path.dirname(basisPath);
+            const awalan = path.basename(basisPath) + '.';
+            for (const nama of fs.readdirSync(dir)) {
+                if (nama.startsWith(awalan)) { try { fs.unlinkSync(path.join(dir, nama)); } catch (e) {} }
+            }
+        } catch (e) { /* abaikan */ }
+        try {
+            const out = await jalankan([
+                '-f', format,
+                '--http-chunk-size', '1M',
+                '--concurrent-fragments', '1',
+                '--max-filesize', '25M',
+                '--no-part',
+                '-o', basisPath + '.%(ext)s',
+                '--print', 'after_move:filepath'
+            ].concat(argsDasar(pakaiCookie), [
+                '--extractor-args', 'youtube:player_client=' + clientUtama + ';fetch_pot=always',
+                'https://www.youtube.com/watch?v=' + videoId
+            ]), 180000);
+            const file = out.split('\n').filter(Boolean).pop();
+            if (!file || !fs.existsSync(file)) throw new Error('File hasil unduh tidak ditemukan');
+            const st = fs.statSync(file);
+            if (!st.size) throw new Error('File hasil unduh kosong');
+            return { file: file, size: st.size, ext: path.extname(file).slice(1).toLowerCase() || 'webm' };
+        } catch (e) {
+            galatTerakhir = e;
+            // Hanya lanjut ke percobaan tanpa cookie bila kegagalan
+            // memang soal akses (bot-check/403), bukan galat lain.
+            if (!iniBotCheck(e && e.message) && !/HTTP Error 403|403 Forbidden/i.test(String(e && e.message || ''))) break;
+        }
+    }
+    if (iniBotCheck(galatTerakhir && galatTerakhir.message)) {
+        cooldownSampai = Date.now() + COOLDOWN_MS;
+        throw errorCooldown();
+    }
+    throw galatTerakhir || new Error('Unduh audio gagal');
+}
+
+module.exports = { infoLagu: infoLagu, lupakan: lupakan, dapatkanBinary: dapatkanBinary, infoLaguBalap: infoLaguBalap, sisaCooldown: sisaCooldown, cookieSiap: cookieSiap, unduhAudio: unduhAudio };
