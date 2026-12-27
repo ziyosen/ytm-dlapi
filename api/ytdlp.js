@@ -289,7 +289,7 @@ async function infoLaguInti(videoId, paksa, client) {
             ? ['--extractor-args', 'youtube:player_client=' + clientCoba + ';fetch_pot=always']
             : [];
         return jalankan(
-            ['-J', '-f', 'bestaudio[ext=m4a][protocol=https]/bestaudio[protocol=https]/best[protocol=https]'].concat(argsDasar(), tambahan, [
+            ['-J', '-f', process.env.YTDLP_FORMAT || 'bestaudio[ext=m4a][protocol=https]/bestaudio[protocol=https]/best[protocol=https]'].concat(argsDasar(), tambahan, [
                 'https://www.youtube.com/watch?v=' + videoId
             ])
         );
