@@ -181,6 +181,31 @@ router.get('/song/:videoId', async function (req, res) {
     }
 });
 
+/* Uji jalur langsung (gas Bos 27 Des 2026 20:44): server hanya
+   resolve, browser memutar audio langsung dari googlevideo memakai
+   IP pengguna. Cookie TIDAK pernah dikirim ke browser — hanya URL
+   audio bertanda tangan. Bila URL terikat IP server, browser kena
+   403 dan frontend fallback ke /song (proxy+cache) otomatis. */
+router.get('/direct/:videoId', async function (req, res) {
+    const videoId = req.params.videoId;
+    if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+        return res.status(400).json({ error: 'videoId tidak valid' });
+    }
+    if (audioCache.ambil(videoId)) {
+        return res.status(200).json({ ok: true, mode: 'cache', url: '/api/stream/song/' + videoId });
+    }
+    try {
+        let info = null, client = 'visionos';
+        try { info = await infoVisionos(videoId); }
+        catch (e) { info = await infoLagu(videoId, false, ''); client = 'ytdlp'; }
+        res.setHeader('Cache-Control', 'no-store');
+        return res.status(200).json({ ok: true, mode: 'direct', client: client,
+            url: info.url, ext: info.ext, size: info.size || 0, title: info.title });
+    } catch (err) {
+        return balasErrorResolve(res, err);
+    }
+});
+
 /* Siapkan lagu berikutnya: resolve URL saja (tanpa unduh). */
 router.get('/prepare/:videoId', async function (req, res) {
     const videoId = req.params.videoId;

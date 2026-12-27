@@ -391,6 +391,7 @@ const title = 'Zeinth Music';
     var queue = [], qIndex = -1, playToken = 0, state = 'idle';
     var retryUsed = 0, failStreak = 0, prefetchedFor = -1, cooldownUntil = 0, cooldownRetryUsed = false;
     var posisiTerakhir = 0, posisiErrorTerakhir = -1;
+    var sumberLangsung = false, fallbackDipakai = false, timerLangsung = null;
     var shuffle = false, repeat = false;
     var albumResults = [], albumTracks = {}, songResults = [], homeSongs = [], method = 'Song';
     var riwayat = [];
@@ -405,15 +406,55 @@ const title = 'Zeinth Music';
       queue = list.slice(); failStreak = 0; prefetchedFor = -1;
       playAt(Math.min(Math.max(start || 0, 0), queue.length - 1));
     }
+    function pasangSrc(url, posisi) {
+      AudioEl.src = url;
+      AudioEl.load();
+      if (posisi > 3) {
+        AudioEl.addEventListener('loadedmetadata', function sekali() {
+          AudioEl.removeEventListener('loadedmetadata', sekali);
+          try { AudioEl.currentTime = posisi; } catch (e) {}
+        });
+      }
+      var p = AudioEl.play(); if (p && p.catch) p.catch(function(){});
+    }
+    function fallbackServer(t, token, posisi) {
+      if (token !== playToken) return;
+      sumberLangsung = false; fallbackDipakai = true;
+      if (timerLangsung) { clearTimeout(timerLangsung); timerLangsung = null; }
+      setStatus('Jalur langsung ditolak — pindah ke server, lagu yang sama…');
+      pasangSrc('/api/stream/song/' + encodeURIComponent(t.videoId) + '?r=' + Date.now(), posisi || 0);
+    }
     function playAt(i) {
       if (i < 0 || i >= queue.length) return;
       playToken++; qIndex = i; retryUsed = 0; cooldownRetryUsed = false; prefetchedFor = -1; posisiTerakhir = 0; posisiErrorTerakhir = -1;
+      sumberLangsung = false; fallbackDipakai = false;
       state = 'resolving';
+      var token = playToken;
       var t = queue[i];
-      AudioEl.src = '/api/stream/song/' + encodeURIComponent(t.videoId);
-      AudioEl.load();
-      var p = AudioEl.play(); if (p && p.catch) p.catch(function(){});
       updateBar(t); renderQueue(); highlight(); simpanRiwayat(t);
+      /* Uji jalur langsung: server resolve saja, audio dari
+         googlevideo lewat IP pengguna. Gagal -> fallback server. */
+      setStatus('Menyiapkan lagu…');
+      fetch('/api/stream/direct/' + encodeURIComponent(t.videoId))
+        .then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
+        .then(function (x) {
+          if (token !== playToken) return;
+          if (x.status === 200 && x.d && x.d.url) {
+            sumberLangsung = x.d.mode === 'direct';
+            if (sumberLangsung) {
+              setStatus('Memutar langsung dari jaringanmu (uji)…');
+              timerLangsung = setTimeout(function () {
+                if (token === playToken && sumberLangsung && AudioEl.readyState < 2) {
+                  fallbackServer(t, token, posisiTerakhir);
+                }
+              }, 12000);
+            }
+            pasangSrc(x.d.url, 0);
+          } else {
+            fallbackServer(t, token, 0);
+          }
+        })
+        .catch(function () { fallbackServer(t, token, 0); });
     }
     function prefetchNext() {
       var i = qIndex + 1;
@@ -456,7 +497,8 @@ const title = 'Zeinth Music';
     function setRepeat(v){ repeat = v; ['#RepeatBtn','#NpRepeat'].forEach(function(s){ $(s).classList.toggle('toggled', v); }); }
 
     AudioEl.addEventListener('playing', function () {
-      state = 'playing'; failStreak = 0; setStatus('');
+      state = 'playing'; failStreak = 0; setStatus(sumberLangsung ? 'Memutar langsung dari jaringanmu ✓' : '');
+      if (timerLangsung) { clearTimeout(timerLangsung); timerLangsung = null; }
       prefetchNext();
     });
     AudioEl.addEventListener('ended', function () {
@@ -473,10 +515,12 @@ const title = 'Zeinth Music';
       var posisi = Math.max(0, posisiTerakhir - 1);
       /* Maju jauh dari titik error sebelumnya = lagu sempat sehat,
          jatah retry diisi ulang. */
+      if (sumberLangsung && !fallbackDipakai) { fallbackServer(t, token, Math.max(0, posisiTerakhir - 1)); return; }
       if (posisiTerakhir > posisiErrorTerakhir + 10) retryUsed = 0;
       posisiErrorTerakhir = posisiTerakhir;
       function putarUlang() {
         if (token !== playToken || idx !== qIndex) return;
+        sumberLangsung = false;
         AudioEl.src = '/api/stream/song/' + encodeURIComponent(t.videoId) + '?r=' + Date.now();
         AudioEl.load();
         if (posisi > 3) {
