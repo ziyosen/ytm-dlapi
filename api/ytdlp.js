@@ -79,6 +79,8 @@ function argsDasar() {
     // Hanya untuk tes lokal di belakang proxy TLS perusahaan/VM.
     // JANGAN aktifkan di Railway/produksi.
     if (process.env.YTDLP_NO_CHECK_CERT === '1') a.push('--no-check-certificate');
+    // Plugin PO token provider (bgutil) di container yang sama.
+    if (process.env.YTDLP_PLUGIN_DIRS) a.push('--plugin-dirs', process.env.YTDLP_PLUGIN_DIRS);
     const cf = cookiesFile();
     if (cf) { a.push('--cookies', cf); }
     if (PROXY_ENV) { a.push('--proxy', PROXY_ENV); }
@@ -272,13 +274,19 @@ async function infoLaguInti(videoId, paksa, client) {
        YouTube lagi. (Cache hit sudah kembali di atas sebelum titik ini.) */
     if (Date.now() < cooldownSampai) throw errorCooldown();
 
-    /* SATU JALUR UTAMA + SATU FALLBACK, tanpa retry berlapis:
-       utama = client default, fallback = client 'tv' (fingerprint
-       berbeda, kadang lolos saat client utama kena bot-check).
-       Kalau client dipaksa pemanggil, hanya client itu yang dicoba. */
+    /* SATU JALUR UTAMA + SATU FALLBACK, tanpa retry berlapis.
+       Utama = client web (web_safari,mweb) + PO token bgutil dengan
+       fetch_pot=always: tanpa itu token tidak diminta untuk request
+       player dan IP datacenter langsung kena bot-check (terbukti di
+       Railway 27 Des 2026, client default+tv dua-duanya 429).
+       Fallback = android_vr (tidak butuh PO token).
+       Bisa diatur via YTDLP_PLAYER_CLIENTS / YTDLP_FALLBACK_CLIENT
+       untuk tes terukur tanpa ubah kode. Tanpa cookie akun siapa pun. */
+    const clientUtama = process.env.YTDLP_PLAYER_CLIENTS || 'web_safari,mweb';
+    const clientFallback = process.env.YTDLP_FALLBACK_CLIENT || 'android_vr';
     async function cobaResolve(clientCoba) {
         const tambahan = clientCoba
-            ? ['--extractor-args', 'youtube:player_client=' + clientCoba]
+            ? ['--extractor-args', 'youtube:player_client=' + clientCoba + ';fetch_pot=always']
             : [];
         return jalankan(
             ['-J', '-f', 'bestaudio[ext=m4a]/bestaudio/best'].concat(argsDasar(), tambahan, [
@@ -289,14 +297,14 @@ async function infoLaguInti(videoId, paksa, client) {
 
     let out = null;
     try {
-        out = await cobaResolve(client || '');
+        out = await cobaResolve(client || clientUtama);
     } catch (e1) {
         if (client) {
             if (iniBotCheck(e1 && e1.message)) { cooldownSampai = Date.now() + COOLDOWN_MS; throw errorCooldown(); }
             throw e1;
         }
         try {
-            out = await cobaResolve('tv');
+            out = await cobaResolve(clientFallback);
         } catch (e2) {
             if (iniBotCheck(e1 && e1.message) || iniBotCheck(e2 && e2.message)) {
                 cooldownSampai = Date.now() + COOLDOWN_MS;
