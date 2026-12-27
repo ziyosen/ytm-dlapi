@@ -138,8 +138,8 @@ const title = 'Zeinth Music';
     .pbtn{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:#fff;flex:none}
     .pbtn:hover{background:rgba(255,255,255,.1)}
     .pbtn svg{width:26px;height:26px}
-    .pbtn.main{width:52px;height:52px}
-    .pbtn.main svg{width:34px;height:34px}
+    .pbtn.mainbtn{width:52px;height:52px}
+    .pbtn.mainbtn svg{width:34px;height:34px}
     .pbtn.toggled{color:var(--red)}
     .p-right{display:flex;align-items:center;gap:8px;justify-content:flex-end;color:var(--muted);font-size:13px}
     .p-right input[type=range]{width:96px;accent-color:#fff}
@@ -161,8 +161,9 @@ const title = 'Zeinth Music';
     .np-controls{display:flex;justify-content:center;gap:14px;align-items:center;margin:12px 0 6px}
     .np-controls .pbtn{width:56px;height:56px}
     .np-controls .pbtn svg{width:30px;height:30px}
-    .np-controls .pbtn.main{width:70px;height:70px;background:#fff;color:#000}
-    .np-controls .pbtn.main svg{width:36px;height:36px}
+    .np-controls .pbtn{flex:none;align-self:center}
+    .np-controls .pbtn.mainbtn{width:70px;height:70px;aspect-ratio:1;background:#fff;color:#000}
+    .np-controls .pbtn.mainbtn svg{width:36px;height:36px}
     .queue h4{margin:4px 0 14px;font-size:18px;font-family:"Roboto Flex",Roboto,sans-serif}
     .q-item{display:flex;gap:14px;align-items:center;padding:8px 10px;border-radius:10px;width:100%;text-align:left;min-height:62px}
     .q-item:hover{background:rgba(255,255,255,.08)}
@@ -209,7 +210,7 @@ const title = 'Zeinth Music';
       .p-left{gap:11px}
       .p-left img{width:48px;height:48px}
       .pbtn{width:46px;height:46px}
-      .pbtn.main{width:50px;height:50px}
+      .pbtn.mainbtn{width:50px;height:50px}
       .bottomnav{display:flex;position:fixed;left:0;right:0;bottom:0;height:calc(64px + env(safe-area-inset-bottom));z-index:55;background:rgba(3,3,3,.97);border-top:1px solid rgba(255,255,255,.08);padding-bottom:env(safe-area-inset-bottom)}
       .bottomnav button{flex:1;min-height:56px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11.5px;color:var(--muted)}
       .bottomnav button svg{width:24px;height:24px}
@@ -223,8 +224,8 @@ const title = 'Zeinth Music';
       .np .artist{text-align:left;margin-bottom:14px}
       .np-seek input{height:44px}
       .np-controls{gap:6px}
-      .np-controls .pbtn{width:54px;height:54px}
-      .np-controls .pbtn.main{width:68px;height:68px}
+      .np-controls .pbtn{width:54px;height:54px;min-height:54px;max-height:54px}
+      .np-controls .pbtn.mainbtn{width:68px;height:68px;min-height:68px;max-height:68px}
       .queue{margin-top:24px;border-top:1px solid rgba(255,255,255,.1);padding-top:18px}
       .queue h4{font-size:17px;margin-bottom:10px}
       .q-item{min-height:64px;padding:8px 6px;gap:12px}
@@ -302,7 +303,7 @@ const title = 'Zeinth Music';
     <div class="p-center">
       <button type="button" class="pbtn hide-m" id="ShuffleBtn" aria-label="Acak antrean"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17zM14.83 4l2.04 2.04L21 2v6h-6l2.04-2.04L14.83 4zM4 18.59 5.41 20l5.18-5.17-1.42-1.42zM16.87 17.96 14.83 20h-6.66v-2h5.83l3.54-3.54 1.42 1.42L17.92 17 20 19.08V14h2v8h-8z"/></svg></button>
       <button type="button" class="pbtn" id="PrevBtn" aria-label="Sebelumnya"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
-      <button type="button" class="pbtn main" id="PlayBtn" aria-label="Putar atau jeda"></button>
+      <button type="button" class="pbtn mainbtn" id="PlayBtn" aria-label="Putar atau jeda"></button>
       <button type="button" class="pbtn" id="NextBtn" aria-label="Berikutnya"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg></button>
       <button type="button" class="pbtn hide-m" id="RepeatBtn" aria-label="Ulangi lagu"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></svg></button>
     </div>
@@ -328,7 +329,7 @@ const title = 'Zeinth Music';
           <div class="np-controls">
             <button type="button" class="pbtn" id="NpShuffle" aria-label="Acak antrean"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17zM14.83 4l2.04 2.04L21 2v6h-6l2.04-2.04L14.83 4zM4 18.59 5.41 20l5.18-5.17-1.42-1.42zM16.87 17.96 14.83 20h-6.66v-2h5.83l3.54-3.54 1.42 1.42L17.92 17 20 19.08V14h2v8h-8z"/></svg></button>
             <button type="button" class="pbtn" id="NpPrev" aria-label="Sebelumnya"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
-            <button type="button" class="pbtn main" id="NpPlay" aria-label="Putar atau jeda"></button>
+            <button type="button" class="pbtn mainbtn" id="NpPlay" aria-label="Putar atau jeda"></button>
             <button type="button" class="pbtn" id="NpNext" aria-label="Berikutnya"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M16 6h2v12h-2zM6 18l8.5-6L6 6z"/></svg></button>
             <button type="button" class="pbtn" id="NpRepeat" aria-label="Ulangi lagu"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 7h10v3l4-4-4-4v3H5v6h2zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2z"/></svg></button>
           </div>
