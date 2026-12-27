@@ -239,10 +239,10 @@ function prewarm(videoIds, jedaMs) {
     if (!ids.length || prewarmJalan) return;
     prewarmJalan = true;
     (async function () {
-        const { infoLagu, sisaCooldown } = require('./ytdlp.js');
+        const { infoLagu, sisaCooldown, penggunaBaruAktif } = require('./ytdlp.js');
         for (const id of ids) {
             if (ambil(id)) continue;
-            if (sisaCooldown() > 0) break; // jangan tembak saat cooldown
+            if (sisaCooldown() > 0 || penggunaBaruAktif(60000)) break; // pengguna + cooldown didahulukan
             try {
                 // Resolve URL saja; file terisi tee-cache saat diputar.
                 // Unduh utuh terbukti memicu bot-check (27 Des 2026).

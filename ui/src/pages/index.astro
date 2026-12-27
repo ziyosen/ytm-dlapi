@@ -372,6 +372,26 @@ const title = 'Zeinth Music';
       .np-body{max-width:560px}.np-disc{width:min(78vw,340px)}.np img.big{width:100%;border-width:7px}
       .np h2{font-size:24px}.queue{padding:14px 10px}
     }
+    /* Perbaikan screenshot HP Bos 27 Des 22:04: grid/seek tidak boleh
+       melebar melewati viewport; lima kontrol selalu simetris. */
+    .np,.np-body,.np-grid,.np-grid>*{min-width:0;max-width:100%}
+    .np-body{width:100%;overflow-x:hidden}
+    .np h2{overflow-wrap:anywhere;text-wrap:balance}
+    .np-seek{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:8px;width:100%}
+    .np-seek span{text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap}
+    .np-seek input{width:100%;min-width:0;margin:0}
+    .np-controls{display:grid;grid-template-columns:repeat(5,minmax(44px,1fr));align-items:center;justify-items:center;width:100%;max-width:420px;margin:10px auto 4px;gap:4px}
+    .np-controls .pbtn{width:52px;height:52px;min-width:44px;min-height:44px}
+    .np-controls .pbtn.mainbtn{width:68px;height:68px}
+    @media(max-width:860px){
+      .np-body{padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
+      .np-disc{width:min(72vw,320px)}
+      .np h2{font-size:22px;line-height:1.25}
+      .np-controls{max-width:360px}
+      .np-controls .pbtn{width:48px;height:48px}
+      .np-controls .pbtn svg{width:27px;height:27px}
+      .np-controls .pbtn.mainbtn{width:64px;height:64px}
+    }
     @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
   </style>
 </head>

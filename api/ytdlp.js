@@ -204,18 +204,24 @@ const inflight = new Map();
 const MAKS_SLOT = Math.max(1, Math.min(8, parseInt(process.env.RESOLVE_CONCURRENCY || '1', 10) || 1));
 const MAKS_ANTRE = 24;
 let slotDipakai = 0;
+let aktivitasPenggunaTerakhir = 0;
 const antreSlot = [];
-function denganSlot(fn) {
+function denganSlot(fn, prioritas) {
+    if (prioritas !== 'rendah') aktivitasPenggunaTerakhir = Date.now();
     return new Promise(function (resolve, reject) {
         const jalan = function () {
             slotDipakai++;
             Promise.resolve().then(fn).then(
-                function (v) { slotDipakai--; const n = antreSlot.shift(); if (n) n(); resolve(v); },
-                function (e) { slotDipakai--; const n = antreSlot.shift(); if (n) n(); reject(e); }
+                function (v) { slotDipakai--; const n = antreSlot.shift(); if (n) n.jalan(); resolve(v); },
+                function (e) { slotDipakai--; const n = antreSlot.shift(); if (n) n.jalan(); reject(e); }
             );
         };
         if (slotDipakai < MAKS_SLOT) jalan();
-        else if (antreSlot.length < MAKS_ANTRE) antreSlot.push(jalan);
+        else if (antreSlot.length < MAKS_ANTRE) {
+            const item = { jalan, prioritas: prioritas === 'rendah' ? 0 : 1 };
+            const idx = antreSlot.findIndex(x => x.prioritas < item.prioritas);
+            if (idx === -1) antreSlot.push(item); else antreSlot.splice(idx, 0, item);
+        }
         else {
             const e = new Error('Server sedang sibuk memproses lagu. Coba lagi sebentar.');
             e.code = 'QUEUE_FULL'; e.retryAfterSec = 10;
@@ -262,11 +268,11 @@ function errorCooldown() {
     return e;
 }
 
-function resolveSekali(videoId, paksa, client) {
+function resolveSekali(videoId, paksa, client, prioritas) {
     const kunci = videoId + '|' + (client || '') + '|' + (paksa ? '1' : '0');
     const ada = inflight.get(kunci);
     if (ada) return ada;
-    const p = denganSlot(function () { return infoLaguInti(videoId, paksa, client); });
+    const p = denganSlot(function () { return infoLaguInti(videoId, paksa, client); }, prioritas);
     inflight.set(kunci, p);
     /* Bersihkan setelah selesai (sukses maupun gagal) — tidak menelan
        error, hanya melepaskan slot supaya request berikutnya bebas. */
@@ -405,15 +411,15 @@ function infoLagu(videoId, paksa, client, segarkanBilaTua) {
            menanggung resolve dingin. Gagal refresh -> cache lama tetap
            dipakai selama belum kedaluwarsa. */
         if (segarkanBilaTua && c && Date.now() - c.at > 30 * 60 * 1000 && sisaCooldown() === 0) {
-            return resolveSekali(videoId, true, '').catch(function () { return c.data; });
+            return resolveSekali(videoId, true, '', 'rendah').catch(function () { return c.data; });
         }
         if (c && Date.now() - c.at < TTL && !paksa) {
             cache.delete(videoId + '|'); cache.set(videoId + '|', c); // LRU
             return Promise.resolve(c.data);
         }
-        return resolveSekali(videoId, paksa, '');
+        return resolveSekali(videoId, paksa, '', segarkanBilaTua ? 'rendah' : 'pengguna');
     }
-    return resolveSekali(videoId, paksa, client);
+    return resolveSekali(videoId, paksa, client, 'pengguna');
 }
 
 function cookieSiap() { try { return !!cookiesFile(); } catch (e) { return false; } }
@@ -426,10 +432,10 @@ function cookieSiap() { try { return !!cookiesFile(); } catch (e) { return false
    sesudah itu semua Range dilayani lokal, kebal 403/cooldown.
    Dedupe + semaphore + cooldown yang sama dengan resolve. */
 const inflightUnduh = new Map();
-function unduhAudio(videoId, basisPath) {
+function unduhAudio(videoId, basisPath, prioritas) {
     const ada = inflightUnduh.get(videoId);
     if (ada) return ada;
-    const p = denganSlot(function () { return unduhAudioInti(videoId, basisPath); });
+    const p = denganSlot(function () { return unduhAudioInti(videoId, basisPath); }, prioritas || 'rendah');
     inflightUnduh.set(videoId, p);
     p.then(function () { inflightUnduh.delete(videoId); }, function () { inflightUnduh.delete(videoId); });
     return p;
@@ -520,4 +526,4 @@ async function unduhAudioInti(videoId, basisPath) {
     throw galatTerakhir || new Error('Unduh audio gagal');
 }
 
-module.exports = { infoLagu: infoLagu, lupakan: lupakan, dapatkanBinary: dapatkanBinary, infoLaguBalap: infoLaguBalap, sisaCooldown: sisaCooldown, cookieSiap: cookieSiap, unduhAudio: unduhAudio, sabrSiap: sabrSiap, cooldownLevel: function () { return cooldownLevel; } };
+module.exports = { infoLagu: infoLagu, lupakan: lupakan, dapatkanBinary: dapatkanBinary, infoLaguBalap: infoLaguBalap, sisaCooldown: sisaCooldown, cookieSiap: cookieSiap, unduhAudio: unduhAudio, sabrSiap: sabrSiap, cooldownLevel: function () { return cooldownLevel; }, penggunaBaruAktif: function (ms) { return Date.now() - aktivitasPenggunaTerakhir < (ms || 60000); } };
