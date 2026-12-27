@@ -25,7 +25,10 @@ const TIPE = { m4a: 'audio/mp4', mp4: 'audio/mp4', webm: 'audio/webm', opus: 'au
 const router = express.Router();
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
     '(KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36';
-const UKURAN_SEG = 1024 * 1024;
+/* Bounded range kecil: googlevideo membatasi URL client tertentu
+   hanya untuk range terbatas / 1 MiB pertama (temuan limusic).
+   256 KB per response, browser meminta berikutnya otomatis. */
+const UKURAN_SEG = 256 * 1024;
 
 function balasErrorResolve(res, err) {
     if (err && (err.code === 'BOT_CHECK_COOLDOWN' || err.code === 'QUEUE_FULL')) {

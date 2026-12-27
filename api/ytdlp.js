@@ -301,12 +301,25 @@ async function infoLaguInti(videoId, paksa, client) {
     const urutanCookie = (!client && cookiesFile()) ? [false, true] : [false];
     let galatTerakhir = null;
     for (const pakaiCookie of urutanCookie) {
-        try { out = await cobaResolve(client || clientUtama, pakaiCookie); break; }
-        catch (e) { galatTerakhir = e; }
+        try {
+            out = await cobaResolve(client || clientUtama, pakaiCookie);
+            console.log('resolve ok', videoId, 'client=' + (client || clientUtama), 'cookie=' + pakaiCookie);
+            break;
+        } catch (e) {
+            galatTerakhir = e;
+            console.warn('resolve gagal', videoId, 'client=' + (client || clientUtama),
+                'cookie=' + pakaiCookie, String(e && e.message || e).slice(0, 140));
+        }
     }
     if (!out && !client) {
-        try { out = await cobaResolve(clientFallback, false); }
-        catch (e2) { galatTerakhir = e2; }
+        try {
+            out = await cobaResolve(clientFallback, false);
+            console.log('resolve ok', videoId, 'client=' + clientFallback, 'cookie=false');
+        } catch (e2) {
+            galatTerakhir = e2;
+            console.warn('resolve gagal', videoId, 'client=' + clientFallback,
+                String(e2 && e2.message || e2).slice(0, 140));
+        }
     }
     if (!out) {
         if (iniBotCheck(galatTerakhir && galatTerakhir.message)) {
