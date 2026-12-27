@@ -212,12 +212,14 @@ function prewarm(videoIds, jedaMs) {
     if (!ids.length || prewarmJalan) return;
     prewarmJalan = true;
     (async function () {
-        const { unduhAudio, sisaCooldown } = require('./ytdlp.js');
+        const { infoLagu, sisaCooldown } = require('./ytdlp.js');
         for (const id of ids) {
             if (ambil(id)) continue;
             if (sisaCooldown() > 0) break; // jangan tembak saat cooldown
             try {
-                await pastikan(id, unduhAudio);
+                // Resolve URL saja; file terisi tee-cache saat diputar.
+                // Unduh utuh terbukti memicu bot-check (27 Des 2026).
+                await infoLagu(id, false, '');
             } catch (e) { break; } // bot-check/gagal: berhenti, bukan burst
             await new Promise((r) => setTimeout(r, jedaMs || 30000));
         }

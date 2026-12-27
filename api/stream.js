@@ -1,28 +1,30 @@
 /* ============================================================================
-   api/stream.js  —  Streaming audio dari cache file ephemeral
+   api/stream.js  —  Streaming audio online + cache ephemeral
    ----------------------------------------------------------------------------
-   Alur (diperbaiki 27 Des 2026 malam):
-     1. Cache hit  -> Range 206 dari file lokal, tanpa YouTube.
-     2. Cache miss -> yt-dlp mengunduh UTUH sekali ke cache (cookie akun
-        khusus bila terpasang, PO token bgutil, chunk HTTP 1 MB), lalu
-        Range dilayani lokal. Proxy segmen ke googlevideo ditinggalkan:
-        segmen pertama 206 tetapi segmen kedua 403 dan fallback-nya
-        memicu cooldown bot-check (pesan "Menunggu 69 detik" di Bos).
-     3. Bot-check  -> 429 + Retry-After; frontend menunggu lalu memutar
-        lagu yang sama otomatis, bukan skip massal.
-   Cache ephemeral berbatas (lihat audiocache.js), hilang saat redeploy.
+   Jalur pemulihan (27 Des 2026 malam): proxy segmen Range 1 MB ke
+   googlevideo adalah jalur yang terbukti bunyi. Unduh-utuh-ke-cache
+   dicoba dan terbukti LEBIH PARAH (bot-check, lagu tidak bunyi sama
+   sekali), jadi di-rollback.
+     1. Cache hit -> Range 206 dari file lokal.
+     2. Cache miss -> resolve (mweb,web_music + PO token bgutil, tanpa
+        cookie dulu; cookie cadangan hanya bila bot-check), proxy
+        segmen dengan header persis yt-dlp, tee-cache byte yang lewat.
+     3. Segmen 403/401 -> lupakan URL, resolve ulang paksa SATU kali
+        client yang sama. TIDAK ada fallback android_vr (itu yang
+        memicu cooldown 90 detik dan pesan "Menunggu 69 detik").
+     4. Bot-check resolve -> 429 + Retry-After.
    ========================================================================== */
 const express = require('express');
 const fs = require('fs');
-const { unduhAudio } = require('./ytdlp.js');
+const { Readable, Transform } = require('stream');
+const { infoLagu, lupakan } = require('./ytdlp.js');
 const { parseRange } = require('./range.js');
 const audioCache = require('./audiocache.js');
 const TIPE = { m4a: 'audio/mp4', mp4: 'audio/mp4', webm: 'audio/webm', opus: 'audio/ogg', ogg: 'audio/ogg', mp3: 'audio/mpeg' };
 
 const router = express.Router();
-
-/* Segmen per response ke browser: 1 MB, browser <audio> meminta
-   berikutnya otomatis; seek tetap jalan lewat Range lokal. */
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+    '(KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36';
 const UKURAN_SEG = 1024 * 1024;
 
 function balasErrorResolve(res, err) {
@@ -30,13 +32,11 @@ function balasErrorResolve(res, err) {
         res.setHeader('Retry-After', String(err.retryAfterSec || 90));
         return res.status(429).json({ error: err.message, retryAfterSec: err.retryAfterSec || 90 });
     }
-    // Jangan bocorkan detail upstream/cookie ke publik.
     return res.status(502).json({ error: 'Gagal memutar lagu ini. Coba lagu lain atau tunggu sebentar.' });
 }
 
-function layaniFile(req, res, entri, sumber) {
-    const rangeHeader = req.headers.range || '';
-    const r = parseRange(rangeHeader, entri.size, UKURAN_SEG) ||
+function layaniCache(req, res, entri) {
+    const r = parseRange(req.headers.range || '', entri.size, UKURAN_SEG) ||
         { mulai: 0, akhir: Math.min(UKURAN_SEG, entri.size) - 1 };
     if (r.tidakPuas) {
         res.setHeader('Content-Range', 'bytes */' + entri.size);
@@ -46,7 +46,7 @@ function layaniFile(req, res, entri, sumber) {
     res.setHeader('Content-Type', TIPE[entri.ext] || 'audio/webm');
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Sumber', sumber);
+    res.setHeader('X-Sumber', 'cache-audio');
     res.setHeader('Content-Range', 'bytes ' + r.mulai + '-' + r.akhir + '/' + entri.size);
     res.setHeader('Content-Length', String(r.akhir - r.mulai + 1));
     const body = fs.createReadStream(entri.file, { start: r.mulai, end: r.akhir });
@@ -61,20 +61,88 @@ router.get('/song/:videoId', async function (req, res) {
         return res.status(400).json({ error: 'videoId tidak valid' });
     }
     const dariCache = audioCache.ambil(videoId);
-    if (dariCache) return layaniFile(req, res, dariCache, 'cache-audio');
+    if (dariCache) return layaniCache(req, res, dariCache);
     try {
-        const entri = await audioCache.pastikan(videoId, unduhAudio);
-        return layaniFile(req, res, entri, 'unduh-cache');
+        let info = await infoLagu(videoId, false, '');
+        const totalUkuran = info.size || 0;
+        const r = parseRange(req.headers.range || '', totalUkuran, UKURAN_SEG) ||
+            { mulai: 0, akhir: UKURAN_SEG - 1 };
+        if (r.tidakPuas) {
+            if (totalUkuran) res.setHeader('Content-Range', 'bytes */' + totalUkuran);
+            return res.status(416).json({ error: 'Range di luar ukuran audio' });
+        }
+        const mulai = r.mulai, akhir = r.akhir;
+        const ambil = function (inf) {
+            const h = Object.assign({}, inf.headers || {});
+            if (!h['User-Agent'] && !h['user-agent']) h['User-Agent'] = UA;
+            h.Range = 'bytes=' + mulai + '-' + akhir;
+            return fetch(inf.url, { headers: h });
+        };
+        let upstream = await ambil(info);
+        if (upstream.status === 403 || upstream.status === 401) {
+            /* URL ditolak: resolve ulang paksa satu kali, client sama.
+               Bukan android_vr, bukan burst. */
+            lupakan(videoId, '');
+            try {
+                const infoBaru = await infoLagu(videoId, true, '');
+                const upBaru = await ambil(infoBaru);
+                if (upBaru.ok || upBaru.status === 206) { info = infoBaru; upstream = upBaru; }
+            } catch (e) {
+                if (e && e.code === 'BOT_CHECK_COOLDOWN') throw e;
+                /* pertahankan upstream 403 untuk pesan error */
+            }
+        }
+        if (!upstream.ok && upstream.status !== 206) {
+            return res.status(502).json({ error: 'Server audio YouTube menolak (HTTP ' + upstream.status + ')' });
+        }
+        let total = totalUkuran;
+        const cr = upstream.headers.get('content-range');
+        if (cr) {
+            const t = /\/(\d+)$/.exec(cr.trim());
+            if (t) total = parseInt(t[1], 10);
+        }
+        res.status(206);
+        res.setHeader('Content-Type', TIPE[info.ext] || upstream.headers.get('content-type') || 'audio/mp4');
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('X-Sumber', 'stream');
+        if (total > 0) {
+            res.setHeader('Content-Range', 'bytes ' + mulai + '-' + akhir + '/' + total);
+            res.setHeader('Content-Length', String(akhir - mulai + 1));
+        } else {
+            if (cr) res.setHeader('Content-Range', cr);
+            const cl = upstream.headers.get('content-length');
+            if (cl) res.setHeader('Content-Length', cl);
+        }
+        const body = Readable.fromWeb(upstream.body);
+        const tee = total > 0 ? audioCache.catatSegmen(videoId, total, info.ext, mulai, akhir) : null;
+        let aliran = body;
+        if (tee) {
+            const penulis = fs.createWriteStream(tee.file, { flags: 'r+', start: mulai });
+            penulis.on('error', function () {});
+            aliran = body.pipe(new Transform({
+                transform: function (chunk, enc, cb) { penulis.write(chunk); cb(null, chunk); },
+                flush: function (cb) { penulis.end(function () { tee.selesai(); cb(); }); }
+            }));
+        }
+        let selesai = false;
+        function tutupRapi() {
+            if (selesai) return;
+            selesai = true;
+            try { res.end(); } catch (e) {}
+            try { body.destroy(); } catch (e) {}
+        }
+        req.on('close', tutupRapi);
+        body.on('error', tutupRapi);
+        res.on('finish', function () { selesai = true; });
+        aliran.pipe(res);
     } catch (err) {
         if (!res.headersSent) return balasErrorResolve(res, err);
-        try { res.end(); } catch (e) { /* diabaikan */ }
+        try { res.end(); } catch (e) {}
     }
 });
 
-/* ---- Siapkan SATU lagu berikutnya: unduh utuh ke cache ----
-   Frontend memanggil ini setelah lagu aktif berjalan 25 detik, dan
-   juga saat error untuk membedakan cooldown (429) vs gagal biasa.
-   Menunggu sampai cache siap supaya putar ulang sesudahnya mulus. */
+/* Siapkan lagu berikutnya: resolve URL saja (tanpa unduh). */
 router.get('/prepare/:videoId', async function (req, res) {
     const videoId = req.params.videoId;
     if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
@@ -84,8 +152,8 @@ router.get('/prepare/:videoId', async function (req, res) {
         return res.status(200).json({ ok: true, videoId: videoId, cached: true });
     }
     try {
-        await audioCache.pastikan(videoId, unduhAudio);
-        res.status(200).json({ ok: true, videoId: videoId, cached: true });
+        const info = await infoLagu(videoId, false, '');
+        res.status(200).json({ ok: true, videoId: videoId, title: info.title });
     } catch (err) {
         if (err && (err.code === 'BOT_CHECK_COOLDOWN' || err.code === 'QUEUE_FULL')) {
             res.setHeader('Retry-After', String(err.retryAfterSec || 90));
