@@ -15,7 +15,7 @@ android {
         applicationId = "id.xinquins.zeinth"
         minSdk = 24
         targetSdk = 37
-        versionCode = 2
+        versionCode = 3
         versionName = "0.2.0"
     }
 
@@ -33,7 +33,8 @@ android {
             // Optimized test build: R8 + no debuggable ART checks (the v0.1 debug APK felt heavy).
             // Signed with the debug key until Bos has a release keystore.
             isMinifyEnabled = true
-            isShrinkResources = true
+            // Resource shrinking off: it can strip/mangle vector splash+icon resources on some OEMs; R8 code shrinking stays.
+            isShrinkResources = false
             signingConfig = signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

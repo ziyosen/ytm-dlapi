@@ -1,6 +1,11 @@
 package id.xinquins.zeinth
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.content.Intent
 import android.net.Uri
 import androidx.media3.common.AudioAttributes
@@ -64,21 +69,29 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         ZeinthGraph.init(this)
+        // Claim foreground immediately: startForegroundService() gives ~5s before
+        // ForegroundServiceDidNotStartInTimeException. Stream resolve can take
+        // longer, so post a placeholder now; Media3 replaces it (same id 1001).
+        startForegroundPlaceholder()
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(30_000)
             .setAllowCrossProtocolRedirects(true)
-        val simpleCache = SimpleCache(
-            File(cacheDir, "zeinth-audio-cache"),
-            LeastRecentlyUsedCacheEvictor(256L * 1024 * 1024),
-            androidx.media3.database.StandaloneDatabaseProvider(this),
-        )
+        val simpleCache = runCatching {
+            SimpleCache(
+                File(cacheDir, "zeinth-audio-cache"),
+                LeastRecentlyUsedCacheEvictor(256L * 1024 * 1024),
+                androidx.media3.database.StandaloneDatabaseProvider(this),
+            )
+        }.getOrNull()
         cache = simpleCache
-        val cacheFactory = CacheDataSource.Factory()
-            .setCache(simpleCache)
-            .setUpstreamDataSourceFactory(httpFactory)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val cacheFactory = if (simpleCache != null) {
+            CacheDataSource.Factory()
+                .setCache(simpleCache)
+                .setUpstreamDataSourceFactory(httpFactory)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        } else httpFactory
         val resolvingFactory = ResolvingDataSource.Factory(cacheFactory) { spec ->
             if (spec.uri.scheme != "zeinth") return@Factory spec
             val songId = spec.uri.lastPathSegment ?: throw IOException("Missing song id")
@@ -171,13 +184,46 @@ class PlaybackService : MediaSessionService() {
                 delay(1_000)
             }
         }
-        scope.launch(Dispatchers.IO) { ZeinthGraph.repository.prewarm() }
+        scope.launch(Dispatchers.IO) { runCatching { ZeinthGraph.repository.prewarm() } }
+    }
+
+    private fun startForegroundPlaceholder() {
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 26) {
+                val manager = getSystemService(NotificationManager::class.java)
+                manager?.createNotificationChannel(
+                    NotificationChannel("zeinth-playback", "Zeinth Music", NotificationManager.IMPORTANCE_LOW),
+                )
+            }
+            val openApp = PendingIntent.getActivity(
+                this, 0, Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val builder = if (Build.VERSION.SDK_INT >= 26) {
+                Notification.Builder(this, "zeinth-playback")
+            } else {
+                @Suppress("DEPRECATION") Notification.Builder(this)
+            }
+            val notification = builder
+                .setContentTitle("Zeinth Music")
+                .setContentText("Memuat lagu…")
+                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setContentIntent(openApp)
+                .setOngoing(true)
+                .build()
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(1001, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            } else {
+                startForeground(1001, notification)
+            }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+        startForegroundPlaceholder()
         if (intent?.action == ACTION_PLAY_QUEUE) {
             val songs = runCatching {
                 val array = JSONArray(intent.getStringExtra(EXTRA_QUEUE) ?: "[]")

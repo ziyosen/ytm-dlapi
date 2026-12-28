@@ -55,13 +55,15 @@ object CrashLog {
     fun last(context: Context): String? = runCatching {
         val file = java.io.File(context.filesDir, "crash.log")
         if (!file.exists()) return@runCatching null
-        // Read only the tail; never load a whole log into the UI thread.
+        // Show the HEAD of the last crash (exception type + first frames);
+        // the tail is only touch-dispatch frames and hides the cause.
         java.io.RandomAccessFile(file, "r").use { raf ->
-            val length = minOf(raf.length(), 4_000L)
+            val length = minOf(raf.length(), 16_000L)
             raf.seek(raf.length() - length)
             val bytes = ByteArray(length.toInt())
             raf.readFully(bytes)
-            String(bytes, Charsets.UTF_8).takeLast(2_000)
+            val text = String(bytes, Charsets.UTF_8)
+            text.substringAfterLast("\n--- ").take(2_500)
         }
     }.getOrNull()
     fun clear(context: Context) { runCatching { java.io.File(context.filesDir, "crash.log").delete() } }

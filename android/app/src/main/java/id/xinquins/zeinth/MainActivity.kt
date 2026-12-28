@@ -86,7 +86,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -122,9 +121,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         ZeinthGraph.init(this)
         setContent {
-            ZeinthTheme {
-                ZeinthApp()
-            }
+            ZeinthTheme { ZeinthApp() }
         }
     }
 }
@@ -141,6 +138,32 @@ private fun ZeinthTheme(content: @Composable () -> Unit) {
         ),
         content = content,
     )
+}
+
+/**
+ * Approved Zeinth Music mark drawn in Compose (mint-cyan-indigo-violet disc,
+ * white play, equalizer bars) so the header/splash gradient always renders;
+ * a vector-gradient drawable can fall back to a flat/red disc on some OEMs.
+ */
+@Composable
+private fun ZeinthLogo(modifier: Modifier = Modifier) {
+    Box(
+        modifier.clip(CircleShape).background(
+            Brush.linearGradient(listOf(Accent, Color(0xFF22D3EE), Color(0xFF6366F1), Color(0xFF9333EA))),
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Filled.PlayArrow, contentDescription = "Zeinth Music", tint = Color.White, modifier = Modifier.fillMaxSize(0.58f))
+        Row(
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            listOf(5, 8, 11, 8).forEach { h ->
+                Box(Modifier.width(2.dp).height(h.dp).clip(RoundedCornerShape(1.dp)).background(Color.White.copy(alpha = 0.85f)))
+            }
+        }
+    }
 }
 
 private enum class Tab { HOME, SEARCH, COLLECTION }
@@ -411,11 +434,7 @@ private fun SplashScreen(s: Strings) {
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Image(
-                painter = painterResource(R.drawable.ic_zeinth_logo),
-                contentDescription = "Zeinth Music",
-                modifier = Modifier.size(132.dp),
-            )
+            ZeinthLogo(Modifier.size(132.dp))
             Spacer(Modifier.height(18.dp))
             Text(
                 buildAnnotatedString {
@@ -448,11 +467,7 @@ private fun Header(s: Strings, language: AppLanguage, onLanguage: () -> Unit) {
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Image(
-            painter = painterResource(R.drawable.ic_zeinth_logo),
-            contentDescription = "Zeinth Music",
-            modifier = Modifier.size(44.dp),
-        )
+        ZeinthLogo(Modifier.size(44.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
@@ -556,7 +571,7 @@ private fun SearchScreen(
 ) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Image(painter = painterResource(R.drawable.ic_zeinth_logo), contentDescription = "Zeinth Music", modifier = Modifier.size(40.dp))
+            ZeinthLogo(Modifier.size(40.dp))
             Spacer(Modifier.width(12.dp))
             Column {
                 Text("Zeinth Music", fontWeight = FontWeight.Black, fontSize = 20.sp)
