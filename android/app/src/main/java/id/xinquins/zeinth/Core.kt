@@ -131,6 +131,7 @@ data class Strings(
     val repeat: String, val favorite: String, val error: String, val madeForYou: String,
     val startMix: String, val close: String,
     val linkHint: String, val playAll: String, val fromLink: String, val songsCount: String,
+    val settings: String,
 )
 
 fun stringsFor(language: AppLanguage): Strings = when (language) {
@@ -142,7 +143,7 @@ fun stringsFor(language: AppLanguage): Strings = when (language) {
         "Mix", "Bahasa", "Cache perangkat aktif", "Putar", "Jeda",
         "Berikutnya", "Sebelumnya", "Acak", "Ulangi", "Favorit", "Ada yang gagal",
         "Buat kamu", "Mulai Mix", "Tutup",
-        "Tempel link lagu, playlist, album, atau Mix juga bisa", "Putar semua", "Dari link", "lagu",
+        "Tempel link lagu, playlist, album, atau Mix juga bisa", "Putar semua", "Dari link", "lagu", "Pengaturan",
     )
     AppLanguage.EN -> Strings(
         "Home", "Search", "History", "Fast music, straight from your phone",
@@ -152,7 +153,7 @@ fun stringsFor(language: AppLanguage): Strings = when (language) {
         "Mix", "Language", "Device cache on", "Play", "Pause",
         "Next", "Previous", "Shuffle", "Repeat", "Favorite", "Something failed",
         "Made for you", "Start Mix", "Close",
-        "Paste a song, playlist, album, or Mix link too", "Play all", "From link", "songs",
+        "Paste a song, playlist, album, or Mix link too", "Play all", "From link", "songs", "Settings",
     )
 }
 
@@ -223,6 +224,14 @@ object YouTubeLinkParser {
     }
 }
 
+/** Love toggle: loved song enters Favorit, tapping love again removes it.
+ *  Pure logic so the sync Bos asked for is unit-tested. */
+object FavoriteToggle {
+    fun toggle(current: List<Song>, song: Song): List<Song> =
+        if (current.any { it.id == song.id }) current.filterNot { it.id == song.id }
+        else listOf(song) + current.filterNot { it.id == song.id }
+}
+
 class LocalStore(context: Context) {
     private val prefs = context.getSharedPreferences("zeinth", Context.MODE_PRIVATE)
     private var favoritesCache: List<Song>? = null
@@ -236,8 +245,7 @@ class LocalStore(context: Context) {
     fun recent(): List<Song> = recentCache ?: readSongs("recent").also { recentCache = it }
 
     fun toggleFavorite(song: Song): List<Song> {
-        val current = favorites().toMutableList()
-        if (!current.removeAll { it.id == song.id }) current.add(0, song)
+        val current = FavoriteToggle.toggle(favorites(), song)
         favoritesCache = current
         writeSongs("favorites", current)
         return current
@@ -338,6 +346,12 @@ object CookieStore {
     internal fun isYouTubeHost(host: String): Boolean =
         host == "youtube.com" || host.endsWith(".youtube.com")
 
+    /** Origin must match the host: www requests with a music Origin made
+     *  YouTube treat the cookie as anonymous (Mix stayed generic). */
+    internal fun originForHost(host: String): String =
+        if (host == "music.youtube.com") "https://music.youtube.com"
+        else "https://www.youtube.com"
+
     /** Attaches the cookie only to YouTube hosts; anonymous otherwise. */
     fun okHttpClient(context: Context): OkHttpClient {
         val app = context.applicationContext
@@ -347,7 +361,7 @@ object CookieStore {
             if (cookie == null || !isYouTubeHost(request.url.host)) {
                 chain.proceed(request)
             } else {
-                val origin = "https://music.youtube.com"
+                val origin = originForHost(request.url.host)
                 val builder = request.newBuilder()
                     .header("Cookie", cookie)
                     .header("Origin", origin)
@@ -420,8 +434,15 @@ class MusicRepository(context: Context) {
         return songs.distinctBy { it.id }
     }
 
-    /** Mix: YouTube Music watch queue seeded by one song, like the web Mix. */
+    /** Mix button: YouTube-main WEB Mix first (same generator as the
+     *  youtube.com Mix Bos compares against, cookie-personalized when a
+     *  cookie is saved); YouTube Music watchQueue only as fallback. */
     suspend fun mix(seed: Song): List<Song> {
+        val main = runCatching { youtubeMainMix(seed.id, "RD" + seed.id) }
+            .getOrNull()?.takeIf { it.isNotEmpty() }
+        if (main != null) {
+            return if (main.any { it.id == seed.id }) main else listOf(seed) + main
+        }
         val queue = innerTube.watchQueue(videoId = seed.id)
         val songs = queue.items.items.map { it.toSong() }.distinctBy { it.id }
         return if (songs.any { it.id == seed.id }) songs else listOf(seed) + songs

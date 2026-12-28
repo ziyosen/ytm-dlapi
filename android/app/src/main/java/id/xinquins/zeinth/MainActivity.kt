@@ -11,6 +11,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.shadow
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -204,7 +207,7 @@ private fun ZeinthLogo(modifier: Modifier = Modifier) {
     )
 }
 
-private enum class Tab { HOME, SEARCH, COLLECTION }
+private enum class Tab { HOME, SEARCH, COLLECTION, SETTINGS }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @UnstableApi
@@ -420,6 +423,13 @@ private fun ZeinthApp() {
                         label = { Text(s.collection) },
                         colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = NeuLight, unselectedIconColor = Muted, unselectedTextColor = Muted),
                     )
+                    NavigationBarItem(
+                        selected = tab == Tab.SETTINGS,
+                        onClick = { tabName = Tab.SETTINGS.name },
+                        icon = { Icon(Icons.Filled.Settings, contentDescription = s.settings) },
+                        label = { Text(s.settings) },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = NeuLight, unselectedIconColor = Muted, unselectedTextColor = Muted),
+                    )
                 }
             }
         },
@@ -484,6 +494,14 @@ private fun ZeinthApp() {
                     onPlay = { songs, index -> play(songs, index) },
                     onMix = { startMix(it) },
                     onFavorite = { favorites = ZeinthGraph.store.toggleFavorite(it) },
+                )
+                Tab.SETTINGS -> SettingsScreen(
+                    s = s,
+                    language = language,
+                    onLanguage = {
+                        language = if (language == AppLanguage.ID) AppLanguage.EN else AppLanguage.ID
+                        ZeinthGraph.store.language = language
+                    },
                     onCheckUpdate = { checkUpdateManual() },
                     updateChecking = updateChecking,
                     updateMessage = updateMessage,
@@ -809,7 +827,8 @@ private fun SearchScreen(
 }
 
 
-/** Optional manual cookie: button opens paste field; no cookie = anonymous. */
+/** Optional manual cookie in Pengaturan: compact open/close card so it
+ *  does not eat space; no cookie = fully anonymous. */
 @Composable
 private fun CookieSection(language: AppLanguage) {
     val ctx = LocalContext.current
@@ -817,32 +836,47 @@ private fun CookieSection(language: AppLanguage) {
     var saved by remember { mutableStateOf(CookieStore.has(ctx)) }
     var input by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
-    var showInput by rememberSaveable { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp).neuRaised(20).padding(16.dp)) {
-        Text(if (id) "Cookie YouTube (opsional)" else "YouTube cookie (optional)",
-            fontWeight = FontWeight.Bold, fontSize = 17.sp)
-        Text(
-            if (id) "Boleh dikosongkan, aplikasi tetap jalan anonim. Kalau diisi cookie akunmu sendiri, Mix/search jadi personal. Cookie cuma tersimpan terenkripsi di HP ini, tidak dikirim ke server Zeinth. Risiko: akun bisa kena batasan YouTube."
-            else "You may leave this empty; the app stays anonymous. With your own cookie, Mix/search become personal. It stays encrypted on this phone only. Risk: YouTube may restrict the account.",
-            color = Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp),
-        )
-        Text(
-            when {
-                saved && id -> "Status: cookie tersimpan di HP ini."
-                saved -> "Status: cookie saved on this phone."
-                id -> "Status: belum ada cookie, aplikasi anonim."
-                else -> "Status: no cookie, app is anonymous."
-            },
-            color = Accent, fontSize = 13.sp,
-        )
-        NeuButton(
-            onClick = { showInput = !showInput; if (!showInput) focusManager.clearFocus(force = true) },
-            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).heightIn(min = 52.dp),
-        ) { Text(if (id) "Masukkan cookie" else "Enter cookie", color = Accent, fontWeight = FontWeight.Bold) }
-        Text(if (id) "Opsional" else "Optional", color = Muted, fontSize = 12.sp,
-            modifier = Modifier.padding(bottom = 4.dp))
-        if (showInput) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).neuRaised(20).padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                .clickable {
+                    expanded = !expanded
+                    if (!expanded) focusManager.clearFocus(force = true)
+                }
+                .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Cookie YouTube", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text(
+                    when {
+                        saved && id -> "Opsional • tersimpan di perangkat ini"
+                        saved -> "Optional • saved on this device"
+                        id -> "Opsional"
+                        else -> "Optional"
+                    },
+                    color = if (saved) Accent else Muted, fontSize = 12.sp,
+                )
+            }
+            Icon(
+                if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = if (id) "Buka tutup cookie" else "Expand cookie",
+                tint = Accent,
+            )
+        }
+        if (expanded) {
+            Text(
+                if (id) "Opsional. Tempel cookie akun YouTube kamu agar Beranda, pencarian, dan Mix makin sesuai seleramu. Tersimpan aman di perangkat ini dan tidak dikirim ke server kami"
+                else "Optional. Paste your YouTube account cookie so Home, search, and Mix match your taste better. Stored safely on this device and never sent to our server",
+                color = Muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp),
+            )
+            Text(
+                if (id) "Risiko: akun bisa kena batasan YouTube. Boleh dikosongkan, aplikasi tetap jalan anonim."
+                else "Risk: YouTube may restrict the account. You may leave this empty; the app stays anonymous.",
+                color = Muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp),
+            )
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it },
@@ -855,13 +889,13 @@ private fun CookieSection(language: AppLanguage) {
                     focusedBorderColor = Accent, unfocusedBorderColor = NeuBorder,
                     focusedTextColor = Color.White, unfocusedTextColor = Color.White,
                 ),
-                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
             )
-            Row {
+            Row(Modifier.padding(bottom = 10.dp)) {
                 Button(
                     onClick = {
                         if (CookieStore.save(ctx, input)) {
-                            saved = true; input = ""; showInput = false; focusManager.clearFocus(force = true)
+                            saved = true; input = ""; expanded = false; focusManager.clearFocus(force = true)
                             message = if (id) "Cookie tersimpan. Tutup-buka aplikasi, lalu coba Mix lagi."
                             else "Cookie saved. Restart the app, then try Mix again."
                         } else {
@@ -883,16 +917,51 @@ private fun CookieSection(language: AppLanguage) {
                 ) { Text(if (id) "Hapus cookie" else "Remove cookie") }
             }
         }
-        if (saved && !showInput) {
-            TextButton(
-                onClick = {
-                    CookieStore.clear(ctx); saved = false; input = ""
-                    message = if (id) "Cookie dihapus dari HP ini." else "Cookie removed from this phone."
-                },
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text(if (id) "Hapus cookie" else "Remove cookie") }
+        message?.let { Text(it, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp)) }
+    }
+}
+
+@Composable
+private fun SettingsScreen(
+    s: Strings,
+    language: AppLanguage,
+    onLanguage: () -> Unit,
+    onCheckUpdate: () -> Unit,
+    updateChecking: Boolean,
+    updateMessage: String?,
+) {
+    var crash by remember { mutableStateOf<String?>(null) }
+    val ctx = LocalContext.current
+    LaunchedEffect(Unit) { crash = withContext(Dispatchers.IO) { CrashLog.last(ctx) } }
+    LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+        item { Header(s, language, onLanguage) }
+        item {
+            Text(s.settings, fontWeight = FontWeight.Black, fontSize = 28.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+            Text("${s.language}: ${if (language == AppLanguage.ID) "Indonesia" else "English"}",
+                color = Muted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         }
-        message?.let { Text(it, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+        item { CookieSection(language) }
+        item {
+            NeuButton(
+                onClick = onCheckUpdate,
+                enabled = !updateChecking,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 52.dp),
+            ) {
+                Text(
+                    when {
+                        updateChecking && language == AppLanguage.ID -> "Mengecek update..."
+                        updateChecking -> "Checking for updates..."
+                        language == AppLanguage.ID -> "Cek update"
+                        else -> "Check for updates"
+                    },
+                    color = Accent, fontWeight = FontWeight.Bold,
+                )
+            }
+            updateMessage?.let {
+                Text(it, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
+            }
+            crash?.let { Text(it.take(4000), color = Color(0xFFFCA5A5), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
+        }
     }
 }
 
@@ -906,39 +975,13 @@ private fun CollectionScreen(
     onPlay: (List<Song>, Int) -> Unit,
     onMix: (Song) -> Unit,
     onFavorite: (Song) -> Unit,
-    onCheckUpdate: () -> Unit,
-    updateChecking: Boolean,
-    updateMessage: String?,
 ) {
     val favoriteIds = remember(favorites) { favorites.mapTo(HashSet()) { it.id } }
     var showFavorites by rememberSaveable { mutableStateOf(false) }
-    var crash by remember { mutableStateOf<String?>(null) }
-    val ctx = LocalContext.current
-    LaunchedEffect(Unit) { crash = withContext(Dispatchers.IO) { CrashLog.last(ctx) } }
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
         item { Header(s, language, onLanguage) }
         item {
-            Text(s.collection, fontWeight = FontWeight.Black, fontSize = 28.sp, modifier = Modifier.padding(20.dp))
-            Text("${s.language}: ${if (language == AppLanguage.ID) "Indonesia" else "English"}", color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
-            NeuButton(
-                onClick = onCheckUpdate,
-                enabled = !updateChecking,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).heightIn(min = 48.dp),
-            ) {
-                Text(
-                    when {
-                        updateChecking && language == AppLanguage.ID -> "Mengecek update..."
-                        updateChecking -> "Checking for updates..."
-                        language == AppLanguage.ID -> "Cek update"
-                        else -> "Check for updates"
-                    },
-                )
-            }
-            updateMessage?.let {
-                Text(it, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
-            }
-            CookieSection(language)
-            crash?.let { Text(it.take(4000), color = Color(0xFFFCA5A5), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
+            Text(s.collection, fontWeight = FontWeight.Black, fontSize = 28.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
         }
         item {
             Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
