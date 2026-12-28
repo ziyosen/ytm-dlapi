@@ -164,7 +164,7 @@ private fun ZeinthLogo(modifier: Modifier = Modifier) {
     }
 }
 
-private enum class Tabprivate enum class Tab { HOME, SEARCH, COLLECTION }
+private enum class Tab { HOME, SEARCH, COLLECTION }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @UnstableApi
@@ -193,6 +193,9 @@ private fun ZeinthApp() {
     var mixJob by remember { mutableStateOf<Job?>(null) }
     val favoriteIds = remember(favorites) { favorites.mapTo(HashSet()) { it.id } }
     val player by PlaybackService.uiState.collectAsState()
+    var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+    var updateProgress by remember { mutableStateOf<Int?>(null) }
+    var updateError by remember { mutableStateOf<String?>(null) }
 
     fun loadHome(params: String? = null) {
         homeJob?.cancel()
@@ -236,10 +239,50 @@ private fun ZeinthApp() {
         }
     }
 
+    fun startUpdate(info: UpdateInfo) {
+        if (updateProgress != null) return
+        updateError = null
+        if (!UpdateChecker.canInstall(context)) {
+            updateError = if (language == AppLanguage.ID)
+                "Izinkan \"Install unknown apps\" untuk ZeinthHub Music, lalu ketuk Update lagi."
+            else
+                "Allow \"Install unknown apps\" for ZeinthHub Music, then tap Update again."
+            runCatching { UpdateChecker.openInstallPermissionSettings(context) }
+            return
+        }
+        updateProgress = 0
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    UpdateChecker.downloadVerified(context, info) { percent ->
+                        scope.launch { updateProgress = percent }
+                    }
+                }
+            }.onSuccess { apk ->
+                updateProgress = null
+                runCatching { UpdateChecker.openInstaller(context, apk) }
+                    .onFailure { updateError = s.error }
+            }.onFailure {
+                updateProgress = null
+                updateError = if (language == AppLanguage.ID)
+                    "Update gagal diunduh/diverifikasi. Coba lagi nanti."
+                else
+                    "Update download/verification failed. Try again later."
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         loadHome()
         delay(750)
         showSplash = false
+        // Quiet update check: banner only, never auto-downloads.
+        val found = withContext(Dispatchers.IO) {
+            runCatching { UpdateChecker.check(context) }.getOrNull()
+        }
+        val dismissed = context.getSharedPreferences("zeinth-update", 0)
+            .getString("dismissedTag", null)
+        if (found != null && found.tag != dismissed) updateInfo = found
     }
 
     if (showSplash) {
@@ -349,6 +392,65 @@ private fun ZeinthApp() {
                     onMix = { startMix(it) },
                     onFavorite = { favorites = ZeinthGraph.store.toggleFavorite(it) },
                 )
+            }
+            updateInfo?.let { info ->
+                Card(
+                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = Indigo),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(
+                            if (language == AppLanguage.ID)
+                                "Versi baru tersedia (build ${info.buildNumber})"
+                            else
+                                "New version available (build ${info.buildNumber})",
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            if (language == AppLanguage.ID)
+                                "Ketuk Update untuk mengunduh dan memasang versi terbaru."
+                            else
+                                "Tap Update to download and install the latest version.",
+                            color = Muted,
+                            fontSize = 13.sp,
+                        )
+                        updateProgress?.let { percent ->
+                            Spacer(Modifier.height(8.dp))
+                            LinearProgressIndicator(
+                                progress = { percent / 100f },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text("$percent%", color = Muted, fontSize = 12.sp)
+                        }
+                        updateError?.let { message ->
+                            Spacer(Modifier.height(6.dp))
+                            Text(message, color = Color(0xFFFCA5A5), fontSize = 13.sp)
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 10.dp),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            Text(
+                                if (language == AppLanguage.ID) "Nanti" else "Later",
+                                color = Muted,
+                                modifier = Modifier
+                                    .clickable {
+                                        context.getSharedPreferences("zeinth-update", 0)
+                                            .edit().putString("dismissedTag", info.tag).apply()
+                                        updateInfo = null
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                            )
+                            Button(
+                                onClick = { startUpdate(info) },
+                                enabled = updateProgress == null,
+                            ) {
+                                Text(if (language == AppLanguage.ID) "Update" else "Update")
+                            }
+                        }
+                    }
+                }
             }
             if (error != null && tab != Tab.HOME) {
                 Text(
