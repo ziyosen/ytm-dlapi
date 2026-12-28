@@ -14,6 +14,19 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun newestTagIgnoresListOrder() {
+        // Real API order 2026-12-28: build 8 first, then 29, 21, 20...
+        val tags = listOf(
+            "zeinth-android-v0.2.0-8",
+            "zeinth-android-v0.2.0-29",
+            "zeinth-android-v0.2.0-21",
+            "other-v99",
+        )
+        assertEquals("zeinth-android-v0.2.0-29", UpdateChecker.newestTag(tags))
+        assertNull(UpdateChecker.newestTag(listOf("other-v1")))
+    }
+
+    @Test
     fun onlyOwnGitHubReleaseUrlsAreTrusted() {
         assertTrue(
             UpdateChecker.isTrustedDownloadUrl(

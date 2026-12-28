@@ -42,6 +42,16 @@ object UpdateChecker {
     fun buildNumberOf(tag: String): Int? =
         tag.substringAfterLast('-').toIntOrNull()
 
+    /**
+     * GitHub's releases list is NOT guaranteed newest-first (observed
+     * 2026-12-28: build 8 listed before build 29), so the newest Zeinth
+     * release must be chosen by highest build number across the whole
+     * list, never by position.
+     */
+    fun newestTag(tags: List<String>): String? =
+        tags.filter { it.startsWith(TAG_PREFIX) }
+            .maxByOrNull { buildNumberOf(it) ?: -1 }
+
     fun isTrustedDownloadUrl(url: String): Boolean {
         val u = runCatching { URL(url) }.getOrNull() ?: return false
         return u.protocol == "https" && u.host == "github.com" &&
@@ -105,16 +115,29 @@ object UpdateChecker {
             context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
         }.getOrDefault(0L)
         val releases = JSONArray(getText(RELEASES_API, 512 * 1024))
+        // Pick highest build number; list order is unreliable and an old
+        // release first must not hide a newer one behind it.
+        var release: org.json.JSONObject? = null
+        var bestBuild = -1
         for (i in 0 until releases.length()) {
-            val release = releases.getJSONObject(i)
-            val tag = release.optString("tag_name")
-            if (!tag.startsWith(TAG_PREFIX) || release.optBoolean("draft")) continue
+            val candidate = releases.getJSONObject(i)
+            val candidateTag = candidate.optString("tag_name")
+            if (!candidateTag.startsWith(TAG_PREFIX) || candidate.optBoolean("draft")) continue
+            val build = buildNumberOf(candidateTag) ?: continue
+            if (build > bestBuild) {
+                bestBuild = build
+                release = candidate
+            }
+        }
+        val newest = release ?: return null
+        run {
+            val tag = newest.optString("tag_name")
             val publishedAt = runCatching {
-                Instant.parse(release.optString("published_at")).toEpochMilli()
+                Instant.parse(newest.optString("published_at")).toEpochMilli()
             }.getOrDefault(0L)
             // 2-minute grace for clock skew between GitHub and the phone.
             if (publishedAt <= installedAt + 120_000) return null
-            val assets = release.optJSONArray("assets") ?: return null
+            val assets = newest.optJSONArray("assets") ?: return null
             val byName = mutableMapOf<String, Pair<String, Long>>()
             for (j in 0 until assets.length()) {
                 val asset = assets.getJSONObject(j)
