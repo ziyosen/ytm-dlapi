@@ -77,7 +77,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -90,13 +89,18 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import coil3.size.Size
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.runtime.mutableFloatStateOf
 import kotlinx.coroutines.launch
 
-private val Bg = Color(0xFF0F0F23)
-private val SurfaceCard = Color(0xFF1B1B30)
-private val Accent = Color(0xFF22C55E)
-private val Indigo = Color(0xFF4338CA)
-private val Muted = Color(0xFF94A3B8)
+private val Bg = Color(0xFF0F0F0F)
+private val SurfaceCard = Color(0xFF212121)
+private val Accent = Color(0xFF5EEAD4)
+private val Indigo = Color(0xFF2A2A2A)
+private val Muted = Color(0xFFAAAAAA)
 
 @UnstableApi
 class MainActivity : ComponentActivity() {
@@ -139,7 +143,7 @@ private fun ZeinthApp() {
     var homeLoading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<Song>>(emptyList()) }
+    var outcome by remember { mutableStateOf<SearchOutcome?>(null) }
     var searching by remember { mutableStateOf(false) }
     var favorites by remember { mutableStateOf(ZeinthGraph.store.favorites()) }
     var recent by remember { mutableStateOf(ZeinthGraph.store.recent()) }
@@ -198,7 +202,7 @@ private fun ZeinthApp() {
                         onNext = { PlaybackService.instance?.next() },
                     )
                 }
-                NavigationBar(containerColor = Color(0xFF15152B)) {
+                NavigationBar(containerColor = Bg) {
                     NavigationBarItem(
                         selected = tab == Tab.HOME,
                         onClick = { tab = Tab.HOME },
@@ -228,7 +232,7 @@ private fun ZeinthApp() {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(Color(0xFF1E1B4B), Bg, Bg)))
+                .background(Bg)
                 .padding(padding),
         ) {
             when (tab) {
@@ -253,7 +257,7 @@ private fun ZeinthApp() {
                     s = s,
                     query = query,
                     onQuery = { query = it },
-                    results = results,
+                    outcome = outcome,
                     searching = searching,
                     favorites = favorites,
                     onSearch = {
@@ -261,8 +265,8 @@ private fun ZeinthApp() {
                         searching = true
                         error = null
                         scope.launch {
-                            runCatching { ZeinthGraph.repository.search(query.trim()) }
-                                .onSuccess { results = it }
+                            runCatching { ZeinthGraph.repository.searchInput(query.trim()) }
+                                .onSuccess { outcome = it }
                                 .onFailure { error = it.message ?: s.error }
                             searching = false
                         }
@@ -299,7 +303,7 @@ private fun ZeinthApp() {
         NowPlayingScreen(
             s = s,
             player = player,
-            isFavorite = favorites.any { it.id == player.current?.id },
+            isFavorite = remember(favorites) { favorites.mapTo(HashSet()) { it.id } }.contains(player.current?.id),
             onClose = { showNowPlaying = false },
             onToggle = { PlaybackService.instance?.togglePlayPause() },
             onNext = { PlaybackService.instance?.next() },
@@ -327,12 +331,12 @@ private fun ZeinthApp() {
         ModalBottomSheet(onDismissRequest = { showQueue = false }, containerColor = SurfaceCard) {
             Text(s.queue, fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.padding(20.dp))
             LazyColumn(Modifier.height(520.dp)) {
-                itemsIndexed(player.queue) { index, song ->
+                itemsIndexed(player.queue, key = { index, song -> "$index-${song.id}" }, contentType = { _, _ -> "song" }) { index, song ->
                     SongRow(
                         song = song,
                         s = s,
                         active = index == player.index,
-                        favorite = favorites.any { it.id == song.id },
+                        favorite = remember(favorites) { favorites.mapTo(HashSet()) { it.id } }.contains(song.id),
                         onPlay = {
                             PlaybackService.instance?.seekToIndex(index)
                             showQueue = false
@@ -365,7 +369,7 @@ private fun Header(s: Strings, language: AppLanguage, onLanguage: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Accent),
+            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Accent),
             contentAlignment = Alignment.Center,
         ) {
             Text("Z", color = Bg, fontWeight = FontWeight.Black, fontSize = 24.sp)
@@ -401,28 +405,13 @@ private fun HomeScreen(
 ) {
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
         item { Header(s, language, onLanguage) }
-        item {
-            Card(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                shape = RoundedCornerShape(28.dp),
-                colors = CardDefaults.cardColors(containerColor = Indigo),
-            ) {
-                Column(Modifier.padding(22.dp)) {
-                    Icon(Icons.Filled.Waves, contentDescription = null, tint = Accent, modifier = Modifier.size(34.dp))
-                    Spacer(Modifier.height(10.dp))
-                    Text(s.madeForYou, fontWeight = FontWeight.Black, fontSize = 26.sp)
-                    Text("${s.mix} • ${s.radio} • ${s.cached}", color = Color(0xFFC7D2FE))
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-        }
         if (!home?.chips.isNullOrEmpty()) {
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(home?.chips.orEmpty()) { chip ->
+                    items(home?.chips.orEmpty(), key = { it.first }, contentType = { "chip" }) { chip ->
                         FilterChip(selected = false, onClick = { onChip(chip.second) }, label = { Text(chip.first) })
                     }
                 }
@@ -445,7 +434,7 @@ private fun HomeScreen(
             }
         }
         home?.sections?.forEach { section ->
-            item {
+            item(key = "section-${section.title}", contentType = "section") {
                 Text(
                     section.title,
                     fontWeight = FontWeight.Bold,
@@ -456,18 +445,10 @@ private fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    itemsIndexed(section.songs.take(12)) { index, song ->
+                    itemsIndexed(section.songs.take(16), key = { _, song -> song.id }, contentType = { _, _ -> "card" }) { index, song ->
                         SongCard(song, onClick = { onPlay(section.songs, index) }, onMix = { onMix(song) }, s = s)
                     }
                 }
-            }
-            itemsIndexed(section.songs.take(8)) { index, song ->
-                SongRow(
-                    song, s, false, favorites.any { it.id == song.id },
-                    onPlay = { onPlay(section.songs, index) },
-                    onMix = { onMix(song) },
-                    onFavorite = { onFavorite(song) },
-                )
             }
         }
     }
@@ -478,7 +459,7 @@ private fun SearchScreen(
     s: Strings,
     query: String,
     onQuery: (String) -> Unit,
-    results: List<Song>,
+    outcome: SearchOutcome?,
     searching: Boolean,
     favorites: List<Song>,
     onSearch: () -> Unit,
@@ -502,11 +483,36 @@ private fun SearchScreen(
             Spacer(Modifier.width(10.dp))
             Button(onClick = onSearch, shape = RoundedCornerShape(18.dp)) { Text(s.searchButton) }
         }
-        if (searching) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 16.dp), color = Accent)
-        LazyColumn(contentPadding = PaddingValues(vertical = 16.dp)) {
-            itemsIndexed(results) { index, song ->
+        Text(s.linkHint, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+        if (searching) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp), color = Accent)
+        val results = outcome?.songs.orEmpty()
+        val favoriteIds = remember(favorites) { favorites.mapTo(HashSet()) { it.id } }
+        LazyColumn(contentPadding = PaddingValues(vertical = 12.dp)) {
+            if (outcome?.fromLink == true && results.isNotEmpty()) {
+                item(key = "link-header", contentType = "header") {
+                    Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                        Text(outcome.title ?: s.fromLink, fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            listOfNotNull(outcome.subtitle, "${results.size} ${s.songsCount}").joinToString(" • "),
+                            color = Muted, fontSize = 13.sp,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(onClick = { onPlay(results, outcome.startIndex) }, shape = RoundedCornerShape(20.dp)) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp)); Text(s.playAll)
+                            }
+                            Button(onClick = { onMix(results[outcome.startIndex]) }, shape = RoundedCornerShape(20.dp)) {
+                                Icon(Icons.Filled.Radio, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp)); Text(s.radio)
+                            }
+                        }
+                    }
+                }
+            }
+            itemsIndexed(results, key = { _, song -> song.id }, contentType = { _, _ -> "song" }) { index, song ->
                 SongRow(
-                    song, s, false, favorites.any { it.id == song.id },
+                    song, s, false, favoriteIds.contains(song.id),
                     onPlay = { onPlay(results, index) },
                     onMix = { onMix(song) },
                     onFavorite = { onFavorite(song) },
@@ -539,15 +545,15 @@ private fun CollectionScreen(
         }
         if (favorites.isNotEmpty()) {
             item { Text(s.favorites, fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.padding(20.dp)) }
-            itemsIndexed(favorites) { index, song ->
+            itemsIndexed(favorites, key = { _, song -> "fav-${song.id}" }, contentType = { _, _ -> "song" }) { index, song ->
                 SongRow(song, s, false, true, { onPlay(favorites, index) }, { onMix(song) }, { onFavorite(song) })
             }
         }
         if (recent.isNotEmpty()) {
             item { Text(s.recent, fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.padding(20.dp)) }
-            itemsIndexed(recent) { index, song ->
+            itemsIndexed(recent, key = { _, song -> "recent-${song.id}" }, contentType = { _, _ -> "song" }) { index, song ->
                 SongRow(
-                    song, s, false, favorites.any { it.id == song.id },
+                    song, s, false, remember(favorites) { favorites.mapTo(HashSet()) { it.id } }.contains(song.id),
                     { onPlay(recent, index) }, { onMix(song) }, { onFavorite(song) },
                 )
             }
@@ -558,12 +564,12 @@ private fun CollectionScreen(
 @Composable
 private fun SongCard(song: Song, onClick: () -> Unit, onMix: () -> Unit, s: Strings) {
     Card(
-        Modifier.width(150.dp).clickable(onClick = onClick),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+        Modifier.width(144.dp).clickable(onClick = onClick),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = Bg),
     ) {
-        Column(Modifier.padding(10.dp)) {
-            Cover(song, Modifier.fillMaxWidth().height(130.dp), 16)
+        Column {
+            Cover(song, Modifier.fillMaxWidth().aspectRatio(1f), 12)
             Spacer(Modifier.height(10.dp))
             Text(song.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(song.artist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -617,10 +623,15 @@ private fun SongRow(
 
 @Composable
 private fun Cover(song: Song, modifier: Modifier, radius: Int) {
+    val context = LocalContext.current
     Box(modifier.clip(RoundedCornerShape(radius.dp)).background(Indigo), contentAlignment = Alignment.Center) {
         if (song.thumbnail != null) {
+            // Ask Google/Coil for a small thumb, not the full-size artwork: scrolling stays light.
+            val url = remember(song.thumbnail) { sizedThumbnail(song.thumbnail, 320) }
             AsyncImage(
-                model = song.thumbnail,
+                model = remember(url) {
+                    ImageRequest.Builder(context).data(url).size(Size(320, 320)).crossfade(false).build()
+                },
                 contentDescription = song.title,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
@@ -630,6 +641,11 @@ private fun Cover(song: Song, modifier: Modifier, radius: Int) {
         }
     }
 }
+
+private fun sizedThumbnail(url: String, px: Int): String =
+    url.replace(Regex("=w\\d+-h\\d+"), "=w$px-h$px")
+        .replace(Regex("/hqdefault\\.jpg"), "/mqdefault.jpg")
+        .replace(Regex("/maxresdefault\\.jpg"), "/mqdefault.jpg")
 
 @UnstableApi
 @Composable
@@ -641,9 +657,10 @@ private fun MiniPlayer(
     onToggle: () -> Unit,
     onNext: () -> Unit,
 ) {
-    Surface(color = Color(0xFF1E1B4B), shadowElevation = 12.dp) {
+    Surface(color = Color(0xFF212121)) {
         Column {
-            val progress = if (player.durationMs > 0) player.positionMs.toFloat() / player.durationMs else 0f
+            val positionMs by PlaybackService.positionMs.collectAsState()
+            val progress = if (player.durationMs > 0) positionMs.toFloat() / player.durationMs else 0f
             LinearProgressIndicator(progress = { progress.coerceIn(0f, 1f) }, color = Accent, modifier = Modifier.fillMaxWidth())
             Row(
                 Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 14.dp, vertical = 8.dp),
@@ -691,7 +708,7 @@ private fun NowPlayingScreen(
     val song = player.current ?: return
     Surface(Modifier.fillMaxSize(), color = Bg) {
         Column(
-            Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Indigo, Bg, Bg))).padding(22.dp),
+            Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = s.close) }
@@ -699,7 +716,7 @@ private fun NowPlayingScreen(
                 IconButton(onClick = onQueue) { Icon(Icons.Filled.QueueMusic, contentDescription = s.queue) }
             }
             Spacer(Modifier.height(18.dp))
-            Cover(song, Modifier.fillMaxWidth().height(340.dp), 30)
+            Cover(song, Modifier.fillMaxWidth().aspectRatio(1f), 16)
             Spacer(Modifier.height(24.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -716,13 +733,16 @@ private fun NowPlayingScreen(
             }
             Spacer(Modifier.height(14.dp))
             val duration = player.durationMs.coerceAtLeast(1)
+            val positionMs by PlaybackService.positionMs.collectAsState()
+            var scrub by remember(song.id) { mutableFloatStateOf(-1f) }
             Slider(
-                value = player.positionMs.coerceIn(0, duration).toFloat(),
-                onValueChange = { onSeek(it.toLong()) },
+                value = if (scrub >= 0f) scrub else positionMs.coerceIn(0, duration).toFloat(),
+                onValueChange = { scrub = it },
+                onValueChangeFinished = { if (scrub >= 0f) onSeek(scrub.toLong()); scrub = -1f },
                 valueRange = 0f..duration.toFloat(),
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(formatTime(player.positionMs), color = Muted, fontSize = 12.sp)
+                Text(formatTime(if (scrub >= 0f) scrub.toLong() else positionMs), color = Muted, fontSize = 12.sp)
                 Text(formatTime(player.durationMs), color = Muted, fontSize = 12.sp)
             }
             player.error?.let { Text(it, color = Color(0xFFFCA5A5), fontSize = 13.sp) }
@@ -735,15 +755,15 @@ private fun NowPlayingScreen(
                     Icon(Icons.Filled.SkipPrevious, contentDescription = s.previous, modifier = Modifier.size(36.dp))
                 }
                 Box(
-                    Modifier.size(72.dp).clip(CircleShape).background(Accent).clickable(onClick = onToggle),
+                    Modifier.size(64.dp).clip(CircleShape).background(Color.White).clickable(onClick = onToggle),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (player.isBuffering) CircularProgressIndicator(color = Bg)
+                    if (player.isBuffering) CircularProgressIndicator(color = Color.Black)
                     else Icon(
                         if (player.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (player.isPlaying) s.pause else s.play,
-                        tint = Bg,
-                        modifier = Modifier.size(38.dp),
+                        tint = Color.Black,
+                        modifier = Modifier.size(34.dp),
                     )
                 }
                 IconButton(onClick = onNext, modifier = Modifier.size(56.dp)) {

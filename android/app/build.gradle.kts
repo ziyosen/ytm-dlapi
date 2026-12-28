@@ -15,8 +15,8 @@ android {
         applicationId = "id.xinquins.zeinth"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     splits {
@@ -30,7 +30,11 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Optimized test build: R8 + no debuggable ART checks (the v0.1 debug APK felt heavy).
+            // Signed with the debug key until Bos has a release keystore.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
@@ -74,4 +78,5 @@ dependencies {
     implementation("io.ktor:ktor-client-okhttp:3.6.2")
     // GPL-3.0 dependency. Zeinth Android source is distributed under GPL-3.0-or-later; see ../NOTICE.md.
     implementation("com.github.MetrolistGroup.innertubex:innertubex:v0.14.0")
+    testImplementation("junit:junit:4.13.2")
 }

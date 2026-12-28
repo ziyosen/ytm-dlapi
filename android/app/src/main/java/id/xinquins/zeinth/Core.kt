@@ -11,6 +11,9 @@ import com.metrolist.innertubex.extraction.ExtractedStream
 import com.metrolist.innertubex.extraction.InnerTubeExtractor
 import com.metrolist.innertubex.extraction.YtConfigParserImpl
 import com.metrolist.innertubex.pages.SearchFilter
+import com.metrolist.innertubex.pages.albumPage
+import com.metrolist.innertubex.pages.moreItems
+import com.metrolist.innertubex.pages.playlistPage
 import com.metrolist.innertubex.pages.SongItem
 import com.metrolist.innertubex.pages.YTItem
 import com.metrolist.innertubex.pages.home
@@ -66,27 +69,96 @@ data class Strings(
     val pause: String, val next: String, val previous: String, val shuffle: String,
     val repeat: String, val favorite: String, val error: String, val madeForYou: String,
     val startMix: String, val startRadio: String, val close: String,
+    val linkHint: String, val playAll: String, val fromLink: String, val songsCount: String,
 )
 
 fun stringsFor(language: AppLanguage): Strings = when (language) {
     AppLanguage.ID -> Strings(
         "Beranda", "Cari", "Koleksi", "Musik sat-set, langsung dari HP kamu",
-        "Cari lagu, artis, atau album", "Cari", "Memuat…", "Coba lagi",
+        "Cari lagu atau tempel link", "Cari", "Memuat…", "Coba lagi",
         "Favorit", "Terakhir diputar", "Belum ada lagu tersimpan. Ketuk hati pada lagu untuk menyimpannya.",
         "Antrean", "Sedang diputar", "Lirik", "Lirik tidak tersedia untuk lagu ini.",
         "Mix", "Radio", "Bahasa", "Cache perangkat aktif", "Putar", "Jeda",
         "Berikutnya", "Sebelumnya", "Acak", "Ulangi", "Favorit", "Ada yang gagal",
         "Buat kamu", "Mulai Mix", "Mulai Radio", "Tutup",
+        "Tempel link lagu, playlist, album, atau Mix Radio juga bisa", "Putar semua", "Dari link", "lagu",
     )
     AppLanguage.EN -> Strings(
         "Home", "Search", "Collection", "Fast music, straight from your phone",
-        "Search songs, artists, or albums", "Search", "Loading…", "Retry",
+        "Search songs or paste a link", "Search", "Loading…", "Retry",
         "Favorites", "Recently played", "No saved songs yet. Tap the heart on a song to save it.",
         "Queue", "Now playing", "Lyrics", "Lyrics are not available for this song.",
         "Mix", "Radio", "Language", "Device cache on", "Play", "Pause",
         "Next", "Previous", "Shuffle", "Repeat", "Favorite", "Something failed",
         "Made for you", "Start Mix", "Start Radio", "Close",
+        "Paste a song, playlist, album, or Mix Radio link too", "Play all", "From link", "songs",
     )
+}
+
+/** What a pasted YouTube / YouTube Music link points at. */
+sealed interface LinkTarget {
+    data class Video(val videoId: String, val playlistId: String? = null) : LinkTarget
+    data class Playlist(val playlistId: String, val videoId: String? = null) : LinkTarget
+    data class Album(val browseId: String) : LinkTarget
+}
+
+data class SearchOutcome(
+    val title: String? = null,
+    val subtitle: String? = null,
+    val songs: List<Song> = emptyList(),
+    val startIndex: Int = 0,
+    val fromLink: Boolean = false,
+)
+
+/**
+ * Parses links Bos pastes into search: watch?v=, youtu.be/, shorts/, live/,
+ * playlist?list=, watch?list=RD.. (Mix Radio), browse/MPREb.. (album).
+ * Only YouTube hosts are accepted; anything else stays a normal search.
+ */
+object YouTubeLinkParser {
+    private val urlRegex = Regex("""https?://[^\s<>"']+|(?:www\.|m\.|music\.)?youtube\.com/[^\s<>"']+|youtu\.be/[^\s<>"']+""", RegexOption.IGNORE_CASE)
+    private val idRegex = Regex("""[A-Za-z0-9_-]{6,}""")
+
+    fun parse(input: String): LinkTarget? {
+        val raw = urlRegex.find(input.trim())?.value?.trimEnd('.', ',', ')', ']', '"', '\'') ?: return null
+        val withScheme = if (raw.startsWith("http", true)) raw else "https://$raw"
+        val uri = runCatching { java.net.URI(withScheme) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase() ?: return null
+        val isShort = host == "youtu.be"
+        if (!isShort && host !in setOf("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com")) return null
+        val segments = uri.path.orEmpty().split('/').filter { it.isNotBlank() }
+        val params = uri.rawQuery.orEmpty().split('&').mapNotNull {
+            val i = it.indexOf('='); if (i <= 0) null else it.substring(0, i) to
+                runCatching { java.net.URLDecoder.decode(it.substring(i + 1), "UTF-8") }.getOrDefault(it.substring(i + 1))
+        }.toMap()
+        fun valid(id: String?) = id?.takeIf { idRegex.matches(it) }
+        val list = valid(params["list"])
+        val video = valid(params["v"])
+        if (isShort) {
+            val id = valid(segments.firstOrNull()) ?: return null
+            return if (list != null) LinkTarget.Playlist(list, id) else LinkTarget.Video(id)
+        }
+        return when (segments.firstOrNull()?.lowercase()) {
+            "watch" -> when {
+                video != null && list != null -> LinkTarget.Playlist(list, video)
+                video != null -> LinkTarget.Video(video)
+                list != null -> LinkTarget.Playlist(list)
+                else -> null
+            }
+            "playlist" -> list?.let { LinkTarget.Playlist(it, video) }
+            "shorts", "live", "embed", "v" -> valid(segments.getOrNull(1))?.let {
+                if (list != null) LinkTarget.Playlist(list, it) else LinkTarget.Video(it)
+            }
+            "browse" -> valid(segments.getOrNull(1))?.let { browse ->
+                when {
+                    browse.startsWith("MPRE") -> LinkTarget.Album(browse)
+                    browse.startsWith("VL") -> LinkTarget.Playlist(browse.removePrefix("VL"), video)
+                    else -> null
+                }
+            }
+            else -> null
+        }
+    }
 }
 
 class LocalStore(context: Context) {
@@ -174,6 +246,77 @@ class MusicRepository(context: Context) {
         val queue = innerTube.watchQueue(videoId = seed.id)
         val songs = queue.items.items.map { it.toSong() }.distinctBy { it.id }
         return if (songs.any { it.id == seed.id }) songs else listOf(seed) + songs
+    }
+
+    /** Search box entry point: pasted links resolve to their songs, text searches as before. */
+    suspend fun searchInput(input: String): SearchOutcome {
+        val target = YouTubeLinkParser.parse(input)
+            ?: return SearchOutcome(songs = search(input.trim()))
+        return when (target) {
+            is LinkTarget.Video -> {
+                val queue = innerTube.watchQueue(videoId = target.videoId)
+                val songs = queue.items.items.map { it.toSong() }.distinctBy { it.id }
+                if (songs.isEmpty()) throw IllegalStateException("Link lagu tidak menghasilkan lagu yang bisa diputar")
+                SearchOutcome(
+                    title = songs.firstOrNull { it.id == target.videoId }?.title,
+                    songs = songs,
+                    startIndex = songs.indexOfFirst { it.id == target.videoId }.coerceAtLeast(0),
+                    fromLink = true,
+                )
+            }
+            is LinkTarget.Playlist -> playlistOutcome(target)
+            is LinkTarget.Album -> {
+                val page = innerTube.albumPage(target.browseId)
+                    ?: throw IllegalStateException("Album dari link tidak ditemukan")
+                var songs = page.songs.map { it.toSong() }
+                var continuation = page.songsContinuation
+                var guard = 0
+                while (continuation != null && guard++ < 5 && songs.size < 300) {
+                    val more = innerTube.moreItems(continuation)
+                    songs = songs + more.items.mapNotNull { it.toSongOrNull() }
+                    continuation = more.continuation
+                }
+                songs = songs.distinctBy { it.id }
+                if (songs.isEmpty()) throw IllegalStateException("Album dari link kosong")
+                SearchOutcome(page.album.title, page.album.artists.joinToString(", ") { it.name }, songs, fromLink = true)
+            }
+        }
+    }
+
+    private suspend fun playlistOutcome(target: LinkTarget.Playlist): SearchOutcome {
+        val isMix = target.playlistId.startsWith("RD")
+        if (isMix) {
+            // Mix Radio: watch queue seeded by the video (or the RD list itself).
+            val queue = innerTube.watchQueue(videoId = target.videoId, playlistId = target.playlistId)
+            val songs = queue.items.items.map { it.toSong() }.distinctBy { it.id }
+            if (songs.isEmpty()) throw IllegalStateException("Mix Radio dari link kosong")
+            return SearchOutcome(
+                title = "Mix Radio",
+                songs = songs,
+                startIndex = target.videoId?.let { id -> songs.indexOfFirst { it.id == id } }?.coerceAtLeast(0) ?: 0,
+                fromLink = true,
+            )
+        }
+        val page = innerTube.playlistPage(target.playlistId)
+            ?: throw IllegalStateException("Playlist dari link tidak ditemukan atau privat")
+        var songs = page.items.items.mapNotNull { it.toSongOrNull() }
+        var continuation = page.items.continuation
+        var guard = 0
+        while (continuation != null && guard++ < 10 && songs.size < 500) {
+            val more = innerTube.moreItems(continuation)
+            songs = songs + more.items.mapNotNull { it.toSongOrNull() }
+            continuation = more.continuation
+        }
+        // Keep playlist order and duplicates Bos put there; only drop exact repeats from paging overlap.
+        songs = songs.distinctBy { it.id }
+        if (songs.isEmpty()) throw IllegalStateException("Playlist dari link kosong")
+        return SearchOutcome(
+            title = page.playlist.title,
+            subtitle = page.playlist.author?.name ?: page.countText,
+            songs = songs,
+            startIndex = target.videoId?.let { id -> songs.indexOfFirst { it.id == id } }?.coerceAtLeast(0) ?: 0,
+            fromLink = true,
+        )
     }
 
     suspend fun lyrics(song: Song): String? = innerTube.lyricsForVideo(song.id)?.text

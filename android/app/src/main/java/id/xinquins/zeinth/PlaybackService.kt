@@ -71,7 +71,7 @@ class PlaybackService : MediaSessionService() {
             .setAllowCrossProtocolRedirects(true)
         val simpleCache = SimpleCache(
             File(cacheDir, "zeinth-audio-cache"),
-            LeastRecentlyUsedCacheEvictor(512L * 1024 * 1024),
+            LeastRecentlyUsedCacheEvictor(256L * 1024 * 1024),
             androidx.media3.database.StandaloneDatabaseProvider(this),
         )
         cache = simpleCache
@@ -156,8 +156,9 @@ class PlaybackService : MediaSessionService() {
         instance = this
         scope.launch {
             while (true) {
-                publish()
-                delay(500)
+                // Position ticks must not recompose lists: separate flow, read only by mini/now-playing.
+                position.value = player.currentPosition.coerceAtLeast(0)
+                delay(1_000)
             }
         }
         scope.launch(Dispatchers.IO) { ZeinthGraph.repository.prewarm() }
@@ -239,26 +240,26 @@ class PlaybackService : MediaSessionService() {
     private fun publish() {
         if (!::player.isInitialized) return
         val old = state.value
-        state.value = old.copy(
+        val next = old.copy(
             index = if (old.queue.isEmpty()) -1 else player.currentMediaItemIndex.coerceIn(0, old.queue.lastIndex),
             isPlaying = player.isPlaying,
             isBuffering = player.playbackState == Player.STATE_BUFFERING,
-            positionMs = player.currentPosition.coerceAtLeast(0),
             durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
                 ?: ((old.current?.durationSeconds ?: 0) * 1000L),
             shuffle = player.shuffleModeEnabled,
             repeatMode = player.repeatMode,
         )
+        if (next != old) state.value = next
     }
 
     private fun prefetchNext() {
         prefetchJob?.cancel()
         val snapshot = state.value
-        val upcoming = listOf(snapshot.index + 1, snapshot.index + 2)
+        val upcoming = listOf(snapshot.index + 1)
             .mapNotNull { snapshot.queue.getOrNull(it) }
         if (upcoming.isEmpty()) return
         prefetchJob = scope.launch(Dispatchers.IO) {
-            delay(1_500)
+            delay(4_000)
             for (song in upcoming) {
                 runCatching {
                     val playable = ZeinthGraph.repository.resolve(song.id)
@@ -270,7 +271,7 @@ class PlaybackService : MediaSessionService() {
                         .setUri(Uri.parse(urlAndHeaders.first))
                         .setKey(song.id)
                         .setHttpRequestHeaders(urlAndHeaders.second)
-                        .setLength(1024L * 1024)
+                        .setLength(512L * 1024)
                         .build()
                     val dataSource = CacheDataSource.Factory()
                         .setCache(cache ?: return@runCatching)
@@ -289,6 +290,8 @@ class PlaybackService : MediaSessionService() {
         const val EXTRA_INDEX = "index"
         private val state = MutableStateFlow(PlayerUiState())
         val uiState: StateFlow<PlayerUiState> = state.asStateFlow()
+        private val position = MutableStateFlow(0L)
+        val positionMs: StateFlow<Long> = position.asStateFlow()
         var instance: PlaybackService? = null
             private set
 
