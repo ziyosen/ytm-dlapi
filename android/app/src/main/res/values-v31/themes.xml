@@ -1,0 +1,11 @@
+<resources>
+    <style name="Theme.Zeinth" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0F0F0F</item>
+        <item name="android:statusBarColor">#0F0F0F</item>
+        <item name="android:navigationBarColor">#0F0F0F</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowSplashScreenBackground">#0F0F0F</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_zeinth_logo</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#0F0F0F</item>
+    </style>
+</resources>

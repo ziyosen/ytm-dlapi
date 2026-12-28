@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -80,6 +81,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -94,6 +96,7 @@ import coil3.request.crossfade
 import coil3.size.Size
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.mutableFloatStateOf
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val Bg = Color(0xFF0F0F0F)
@@ -139,6 +142,7 @@ private fun ZeinthApp() {
     var language by remember { mutableStateOf(ZeinthGraph.store.language) }
     val s = stringsFor(language)
     var tab by remember { mutableStateOf(Tab.HOME) }
+    var showSplash by remember { mutableStateOf(true) }
     var home by remember { mutableStateOf<HomeData?>(null) }
     var homeLoading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -188,7 +192,16 @@ private fun ZeinthApp() {
         }
     }
 
-    LaunchedEffect(Unit) { loadHome() }
+    LaunchedEffect(Unit) {
+        loadHome()
+        delay(750)
+        showSplash = false
+    }
+
+    if (showSplash) {
+        SplashScreen(s)
+        return
+    }
 
     Scaffold(
         containerColor = Bg,
@@ -365,17 +378,36 @@ private fun ZeinthApp() {
 }
 
 @Composable
+private fun SplashScreen(s: Strings) {
+    Box(
+        Modifier.fillMaxSize().background(Bg),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(
+                painter = painterResource(R.drawable.ic_zeinth_logo),
+                contentDescription = "Zeinth Music",
+                modifier = Modifier.size(132.dp),
+            )
+            Spacer(Modifier.height(18.dp))
+            Text("Zeinth Music", fontWeight = FontWeight.Black, fontSize = 32.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(s.tagline, color = Muted, fontSize = 14.sp)
+        }
+    }
+}
+
+@Composable
 private fun Header(s: Strings, language: AppLanguage, onLanguage: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Accent),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("Z", color = Bg, fontWeight = FontWeight.Black, fontSize = 24.sp)
-        }
+        Image(
+            painter = painterResource(R.drawable.ic_zeinth_logo),
+            contentDescription = "Zeinth Music",
+            modifier = Modifier.size(44.dp),
+        )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text("Zeinth Music", fontWeight = FontWeight.Black, fontSize = 22.sp)
