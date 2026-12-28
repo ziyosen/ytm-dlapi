@@ -82,8 +82,13 @@ class PlaybackService : MediaSessionService() {
         val resolvingFactory = ResolvingDataSource.Factory(cacheFactory) { spec ->
             if (spec.uri.scheme != "zeinth") return@Factory spec
             val songId = spec.uri.lastPathSegment ?: throw IOException("Missing song id")
-            val playable: ExtractedStream =
+            val playable: ExtractedStream = try {
                 runBlocking(Dispatchers.IO) { ZeinthGraph.repository.resolve(songId) }
+            } catch (error: Exception) {
+                // ExoPlayer turns IOException into a playback error; a raw runtime
+                // exception here could kill the app instead of showing retry UI.
+                throw IOException("Could not resolve stream for $songId", error)
+            }
             if (playable.sabrBootstrap != null || playable.audioUrl.startsWith("sabr://")) {
                 throw IOException("SABR-only stream is not supported in Zeinth Android v1 yet")
             }
@@ -129,9 +134,13 @@ class PlaybackService : MediaSessionService() {
                     scope.launch {
                         delay(attempt * 2_000L)
                         // Anti-skip, same as web: retry this song, never jump away by ourselves.
-                        player.seekTo(player.currentMediaItemIndex, player.currentPosition)
-                        player.prepare()
-                        player.play()
+                        if (instance === this@PlaybackService && ::player.isInitialized) {
+                            runCatching {
+                                player.seekTo(player.currentMediaItemIndex, player.currentPosition)
+                                player.prepare()
+                                player.play()
+                            }
+                        }
                     }
                     state.value = state.value.copy(error = null, isBuffering = true)
                 } else {
@@ -196,6 +205,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     fun playQueue(songs: List<Song>, index: Int) {
+        if (songs.isEmpty() || !::player.isInitialized) return
         val items = songs.map { song ->
             MediaItem.Builder()
                 .setMediaId(song.id)
@@ -220,16 +230,20 @@ class PlaybackService : MediaSessionService() {
         prefetchNext()
     }
 
-    fun togglePlayPause() = if (player.isPlaying) player.pause() else player.play()
-    fun next() = player.seekToNextMediaItem()
-    fun previous() = player.seekToPreviousMediaItem()
-    fun seekTo(positionMs: Long) = player.seekTo(positionMs)
+    fun togglePlayPause() { if (::player.isInitialized) runCatching { if (player.isPlaying) player.pause() else player.play() } }
+    fun next() { if (::player.isInitialized) runCatching { player.seekToNextMediaItem() } }
+    fun previous() { if (::player.isInitialized) runCatching { player.seekToPreviousMediaItem() } }
+    fun seekTo(positionMs: Long) { if (::player.isInitialized) runCatching { player.seekTo(positionMs) } }
     fun seekToIndex(index: Int) {
-        player.seekTo(index, 0)
-        player.play()
+        if (!::player.isInitialized) return
+        runCatching {
+            player.seekTo(index, 0)
+            player.play()
+        }
     }
-    fun toggleShuffle() { player.shuffleModeEnabled = !player.shuffleModeEnabled; publish() }
+    fun toggleShuffle() { if (::player.isInitialized) runCatching { player.shuffleModeEnabled = !player.shuffleModeEnabled; publish() } }
     fun cycleRepeat() {
+        if (!::player.isInitialized) return
         player.repeatMode = when (player.repeatMode) {
             Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE

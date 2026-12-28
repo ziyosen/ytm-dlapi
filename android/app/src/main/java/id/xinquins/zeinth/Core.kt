@@ -53,8 +53,16 @@ object CrashLog {
         }
     }
     fun last(context: Context): String? = runCatching {
-        java.io.File(context.filesDir, "crash.log").takeIf { it.exists() }
-            ?.readText()?.takeLast(2_000)
+        val file = java.io.File(context.filesDir, "crash.log")
+        if (!file.exists()) return@runCatching null
+        // Read only the tail; never load a whole log into the UI thread.
+        java.io.RandomAccessFile(file, "r").use { raf ->
+            val length = minOf(raf.length(), 4_000L)
+            raf.seek(raf.length() - length)
+            val bytes = ByteArray(length.toInt())
+            raf.readFully(bytes)
+            String(bytes, Charsets.UTF_8).takeLast(2_000)
+        }
     }.getOrNull()
     fun clear(context: Context) { runCatching { java.io.File(context.filesDir, "crash.log").delete() } }
 }
@@ -190,17 +198,20 @@ object YouTubeLinkParser {
 
 class LocalStore(context: Context) {
     private val prefs = context.getSharedPreferences("zeinth", Context.MODE_PRIVATE)
+    private var favoritesCache: List<Song>? = null
+    private var recentCache: List<Song>? = null
 
     var language: AppLanguage
         get() = if (prefs.getString("language", "id") == "en") AppLanguage.EN else AppLanguage.ID
         set(value) { prefs.edit().putString("language", value.code).apply() }
 
-    fun favorites(): List<Song> = readSongs("favorites")
-    fun recent(): List<Song> = readSongs("recent")
+    fun favorites(): List<Song> = favoritesCache ?: readSongs("favorites").also { favoritesCache = it }
+    fun recent(): List<Song> = recentCache ?: readSongs("recent").also { recentCache = it }
 
     fun toggleFavorite(song: Song): List<Song> {
         val current = favorites().toMutableList()
         if (!current.removeAll { it.id == song.id }) current.add(0, song)
+        favoritesCache = current
         writeSongs("favorites", current)
         return current
     }
@@ -209,6 +220,7 @@ class LocalStore(context: Context) {
         val current = recent().filterNot { it.id == song.id }.toMutableList()
         current.add(0, song)
         val trimmed = current.take(50)
+        recentCache = trimmed
         writeSongs("recent", trimmed)
         return trimmed
     }

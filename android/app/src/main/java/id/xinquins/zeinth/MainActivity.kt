@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,9 +26,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -78,11 +81,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -96,8 +103,11 @@ import coil3.request.crossfade
 import coil3.size.Size
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.mutableFloatStateOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val Bg = Color(0xFF0F0F0F)
 private val SurfaceCard = Color(0xFF212121)
@@ -155,15 +165,21 @@ private fun ZeinthApp() {
     var showQueue by remember { mutableStateOf(false) }
     var lyrics by remember { mutableStateOf<String?>(null) }
     var showLyrics by remember { mutableStateOf(false) }
+    var selectedChip by remember { mutableStateOf<String?>(null) }
+    var homeJob by remember { mutableStateOf<Job?>(null) }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
+    var mixJob by remember { mutableStateOf<Job?>(null) }
+    val favoriteIds = remember(favorites) { favorites.mapTo(HashSet()) { it.id } }
     val player by PlaybackService.uiState.collectAsState()
 
     fun loadHome(params: String? = null) {
+        homeJob?.cancel()
         homeLoading = true
         error = null
-        scope.launch {
+        homeJob = scope.launch {
             runCatching { ZeinthGraph.repository.home(params) }
                 .onSuccess { home = it }
-                .onFailure { error = it.message ?: s.error }
+                .onFailure { if (it !is kotlinx.coroutines.CancellationException) error = s.error }
             homeLoading = false
         }
     }
@@ -176,19 +192,20 @@ private fun ZeinthApp() {
                 context,
                 PlaybackService.playQueueIntent(context, songs, index),
             )
-        }.onFailure { error = it.message ?: s.error }
+        }.onFailure { error = s.error }
         recent = ZeinthGraph.store.recent()
     }
 
     fun startMix(seed: Song, radio: Boolean = false) {
-        scope.launch {
+        mixJob?.cancel()
+        mixJob = scope.launch {
             runCatching { ZeinthGraph.repository.mix(seed) }
                 .onSuccess { songs ->
                     val start = songs.indexOfFirst { it.id == seed.id }.coerceAtLeast(0)
                     play(songs, start)
                     showNowPlaying = true
                 }
-                .onFailure { error = it.message ?: s.error }
+                .onFailure { if (it !is kotlinx.coroutines.CancellationException) error = s.error }
         }
     }
 
@@ -259,11 +276,12 @@ private fun ZeinthApp() {
                         ZeinthGraph.store.language = language
                     },
                     home = home,
+                    selectedChip = selectedChip,
                     loading = homeLoading,
                     error = error,
                     favorites = favorites,
                     onRetry = { loadHome() },
-                    onChip = { loadHome(it) },
+                    onChip = { selectedChip = it; loadHome(it) },
                     onPlay = { songs, index -> play(songs, index) },
                     onMix = { startMix(it) },
                     onFavorite = { favorites = ZeinthGraph.store.toggleFavorite(it) },
@@ -277,12 +295,13 @@ private fun ZeinthApp() {
                     favorites = favorites,
                     onSearch = {
                         if (query.isBlank()) return@SearchScreen
+                        searchJob?.cancel()
                         searching = true
                         error = null
-                        scope.launch {
+                        searchJob = scope.launch {
                             runCatching { ZeinthGraph.repository.searchInput(query.trim()) }
                                 .onSuccess { outcome = it }
-                                .onFailure { error = it.message ?: s.error }
+                                .onFailure { if (it !is kotlinx.coroutines.CancellationException) error = s.error }
                             searching = false
                         }
                     },
@@ -318,7 +337,7 @@ private fun ZeinthApp() {
         NowPlayingScreen(
             s = s,
             player = player,
-            isFavorite = remember(favorites) { favorites.mapTo(HashSet()) { it.id } }.contains(player.current?.id),
+            isFavorite = favoriteIds.contains(player.current?.id),
             onClose = { showNowPlaying = false },
             onToggle = { PlaybackService.instance?.togglePlayPause() },
             onNext = { PlaybackService.instance?.next() },
@@ -351,7 +370,7 @@ private fun ZeinthApp() {
                         song = song,
                         s = s,
                         active = index == player.index,
-                        favorite = remember(favorites) { favorites.mapTo(HashSet()) { it.id } }.contains(song.id),
+                        favorite = favoriteIds.contains(song.id),
                         onPlay = {
                             PlaybackService.instance?.seekToIndex(index)
                             showQueue = false
@@ -390,8 +409,26 @@ private fun SplashScreen(s: Strings) {
                 modifier = Modifier.size(132.dp),
             )
             Spacer(Modifier.height(18.dp))
-            Text("Zeinth Music", fontWeight = FontWeight.Black, fontSize = 32.sp)
-            Spacer(Modifier.height(6.dp))
+            Text(
+                buildAnnotatedString {
+                    append("Zeinth ")
+                    withStyle(SpanStyle(brush = Brush.horizontalGradient(listOf(Accent, Color(0xFF22D3EE), Color(0xFF9333EA))))) {
+                        append("Music")
+                    }
+                },
+                fontWeight = FontWeight.Black,
+                fontSize = 34.sp,
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                listOf(8, 16, 24, 16, 10).forEachIndexed { index, height ->
+                    Box(
+                        Modifier.width(5.dp).height(height.dp).clip(RoundedCornerShape(3.dp))
+                            .background(listOf(Accent, Color(0xFF22D3EE), Color(0xFF6366F1), Color(0xFF9333EA), Accent)[index]),
+                    )
+                }
+            }
+            Spacer(Modifier.height(10.dp))
             Text(s.tagline, color = Muted, fontSize = 14.sp)
         }
     }
@@ -410,7 +447,14 @@ private fun Header(s: Strings, language: AppLanguage, onLanguage: () -> Unit) {
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text("Zeinth Music", fontWeight = FontWeight.Black, fontSize = 22.sp)
+            Text(
+                buildAnnotatedString {
+                    append("Zeinth ")
+                    withStyle(SpanStyle(brush = Brush.horizontalGradient(listOf(Accent, Color(0xFF22D3EE), Color(0xFF9333EA))))) { append("Music") }
+                },
+                fontWeight = FontWeight.Black,
+                fontSize = 22.sp,
+            )
             Text(s.tagline, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         FilterChip(
@@ -428,6 +472,7 @@ private fun HomeScreen(
     language: AppLanguage,
     onLanguage: () -> Unit,
     home: HomeData?,
+    selectedChip: String?,
     loading: Boolean,
     error: String?,
     favorites: List<Song>,
@@ -437,6 +482,10 @@ private fun HomeScreen(
     onMix: (Song) -> Unit,
     onFavorite: (Song) -> Unit,
 ) {
+    val favoriteIds = remember(favorites) { favorites.mapTo(HashSet()) { it.id } }
+    var crash by remember { mutableStateOf<String?>(null) }
+    val ctx = LocalContext.current
+    LaunchedEffect(Unit) { crash = withContext(Dispatchers.IO) { CrashLog.last(ctx) } }
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
         item { Header(s, language, onLanguage) }
         if (!home?.chips.isNullOrEmpty()) {
@@ -446,7 +495,7 @@ private fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     items(home?.chips.orEmpty(), key = { it.first }, contentType = { "chip" }) { chip ->
-                        FilterChip(selected = false, onClick = { onChip(chip.second) }, label = { Text(chip.first) })
+                        FilterChip(selected = selectedChip == chip.second, onClick = { onChip(chip.second) }, label = { Text(chip.first) })
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -502,7 +551,14 @@ private fun SearchScreen(
     onFavorite: (Song) -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
-        Text(s.search, fontWeight = FontWeight.Black, fontSize = 28.sp, modifier = Modifier.padding(20.dp))
+        Row(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Image(painter = painterResource(R.drawable.ic_zeinth_logo), contentDescription = "Zeinth Music", modifier = Modifier.size(40.dp))
+            Spacer(Modifier.width(12.dp))
+            Column {
+                Text("Zeinth Music", fontWeight = FontWeight.Black, fontSize = 20.sp)
+                Text(s.search, color = Muted, fontSize = 13.sp)
+            }
+        }
         Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = query,
@@ -573,9 +629,7 @@ private fun CollectionScreen(
             Text(s.collection, fontWeight = FontWeight.Black, fontSize = 28.sp, modifier = Modifier.padding(20.dp))
             Text("${s.language}: ${if (language == AppLanguage.ID) "Indonesia" else "English"}", color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
             Text(s.cached, color = Accent, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-            val ctx = LocalContext.current
-            val crash = remember { CrashLog.last(ctx) }
-            if (crash != null) Text(crash, color = Color(0xFFFCA5A5), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+            crash?.let { Text(it, color = Color(0xFFFCA5A5), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
         }
         if (favorites.isEmpty() && recent.isEmpty()) {
             item { Text(s.emptyCollection, color = Muted, modifier = Modifier.padding(20.dp)) }
@@ -590,7 +644,7 @@ private fun CollectionScreen(
             item { Text(s.recent, fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.padding(20.dp)) }
             itemsIndexed(recent, key = { _, song -> "recent-${song.id}" }, contentType = { _, _ -> "song" }) { index, song ->
                 SongRow(
-                    song, s, false, remember(favorites) { favorites.mapTo(HashSet()) { it.id } }.contains(song.id),
+                    song, s, false, favoriteIds.contains(song.id),
                     { onPlay(recent, index) }, { onMix(song) }, { onFavorite(song) },
                 )
             }
@@ -610,10 +664,13 @@ private fun SongCard(song: Song, onClick: () -> Unit, onMix: () -> Unit, s: Stri
             Spacer(Modifier.height(10.dp))
             Text(song.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(song.artist, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = s.play, tint = Accent, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(s.mix, color = Accent, fontSize = 12.sp, modifier = Modifier.clickable(onClick = onMix).padding(6.dp))
+            Row(
+                Modifier.heightIn(min = 48.dp).clickable(onClick = onMix).padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Radio, contentDescription = s.startMix, tint = Accent, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(s.mix, color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -669,7 +726,7 @@ private fun Cover(song: Song, modifier: Modifier, radius: Int) {
                 model = remember(url) {
                     ImageRequest.Builder(context).data(url).size(Size(320, 320)).crossfade(false).build()
                 },
-                contentDescription = song.title,
+                contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
             )
@@ -745,7 +802,7 @@ private fun NowPlayingScreen(
     val song = player.current ?: return
     Surface(Modifier.fillMaxSize(), color = Bg) {
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 14.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = s.close) }

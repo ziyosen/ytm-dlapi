@@ -1,13 +1,20 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- In-app Zeinth Music mark: play-ring pattern, Zeinth colors, no copied asset. -->
-    <path android:fillColor="#FF2E4D"
-        android:pathData="M54,54 m-42,0 a42,42 0 1,0 84,0 a42,42 0 1,0 -84,0" />
-    <path android:fillColor="#0F0F0F"
-        android:pathData="M54,54 m-33,0 a33,33 0 1,0 66,0 a33,33 0 1,0 -66,0" />
-    <path android:fillColor="#0F0F0F" android:pathData="M79,10 L101,32 L90,43 L68,21 Z" />
-    <path android:fillColor="#5EEAD4"
-        android:pathData="M86,22 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0" />
-    <path android:fillColor="#FFFFFF" android:pathData="M43,38 L70,54 L43,70 Z" />
+    <!-- Approved Zeinth Music direction: mint-cyan-violet disc, white Z/play ribbon, equalizer bars. -->
+    <path android:pathData="M54,54 m-44,0 a44,44 0 1,0 88,0 a44,44 0 1,0 -88,0">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="18" android:startY="14" android:endX="92" android:endY="96">
+                <item android:offset="0" android:color="#5EEAD4" />
+                <item android:offset="0.45" android:color="#22D3EE" />
+                <item android:offset="0.75" android:color="#6366F1" />
+                <item android:offset="1" android:color="#9333EA" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.88"
+        android:pathData="M28,51 h4.5 v19 h-4.5 Z M35,44 h4.5 v26 h-4.5 Z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M45,29 Q45,22 52,24 L80,46 Q87,52 80,58 L52,84 Q45,86 45,79 L45,75 Q45,71 49,68 L65,54 L49,40 Q45,37 45,33 Z" />
 </vector>

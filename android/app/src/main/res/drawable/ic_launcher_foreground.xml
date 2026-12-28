@@ -1,19 +1,24 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Zeinth play ring: YTM-inspired pattern, redrawn as Zeinth's own mark.
-         The broken upper-right arc and mint equalizer dot keep it distinct. -->
-    <path android:fillColor="#FF2E4D"
-        android:pathData="M54,40 m-27,0 a27,27 0 1,0 54,0 a27,27 0 1,0 -54,0" />
-    <path android:fillColor="#0F0F0F"
-        android:pathData="M54,40 m-21.5,0 a21.5,21.5 0 1,0 43,0 a21.5,21.5 0 1,0 -43,0" />
-    <path android:fillColor="#0F0F0F" android:pathData="M70,12 L84,26 L77,33 L63,19 Z" />
-    <path android:fillColor="#5EEAD4"
-        android:pathData="M75,20 m-4.5,0 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0" />
-    <path android:fillColor="#FFFFFF" android:pathData="M47,30.5 L64,40 L47,49.5 Z" />
-    <!-- equalizer bars under the ring; the launcher label below reads Zeinth Music -->
-    <path android:fillColor="#5EEAD4" android:pathData="M39,78 h5 v9 h-5 Z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M48,73 h5 v14 h-5 Z" />
-    <path android:fillColor="#A78BFA" android:pathData="M57,76 h5 v11 h-5 Z" />
-    <path android:fillColor="#FF2E4D" android:pathData="M66,80 h5 v7 h-5 Z" />
+    <!-- Launcher mark from the approved logo; Android shows "Zeinth Music" below it. -->
+    <path android:pathData="M54,42 m-29,0 a29,29 0 1,0 58,0 a29,29 0 1,0 -58,0">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="30" android:startY="16" android:endX="80" android:endY="70">
+                <item android:offset="0" android:color="#5EEAD4" />
+                <item android:offset="0.45" android:color="#22D3EE" />
+                <item android:offset="0.75" android:color="#6366F1" />
+                <item android:offset="1" android:color="#9333EA" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FFFFFF" android:fillAlpha="0.88"
+        android:pathData="M37,40 h3.5 v13 h-3.5 Z M42.5,35 h3.5 v18 h-3.5 Z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M49,26 Q49,21 54,23 L72,37 Q77,42 72,47 L54,61 Q49,63 49,58 L49,55 Q49,52 52,50 L62,42 L52,34 Q49,32 49,29 Z" />
+    <path android:fillColor="#5EEAD4" android:pathData="M39,80 h5 v8 h-5 Z" />
+    <path android:fillColor="#22D3EE" android:pathData="M48,76 h5 v12 h-5 Z" />
+    <path android:fillColor="#6366F1" android:pathData="M57,78 h5 v10 h-5 Z" />
+    <path android:fillColor="#9333EA" android:pathData="M66,81 h5 v7 h-5 Z" />
 </vector>
