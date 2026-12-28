@@ -1,5 +1,11 @@
 import java.security.MessageDigest
 import java.util.Base64
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
 
 plugins {
     id("com.android.application")
@@ -93,27 +99,36 @@ dependencies {
 }
 
 // Bos's exact logo JPG is stored base64 (connector pushes UTF-8 only) and
-// decoded byte-for-byte into res before build; fails if SHA-256 differs.
-val decodeZeinthLogo by tasks.registering {
-    val b64 = layout.projectDirectory.file("src/main/assets/zeinthhub-logo.jpg.b64")
-    val outFile = layout.projectDirectory.file("src/main/res/drawable-nodpi/zeinthhub_logo.jpg")
-    inputs.file(b64)
-    outputs.file(outFile)
-    doLast {
-        val bytes = Base64.getMimeDecoder().decode(b64.asFile.readText())
+// decoded byte-for-byte into a generated res directory; fails if SHA differs.
+// Generated res (not src + preBuild) so mergeResources always sees the file.
+abstract class DecodeZeinthLogoTask : DefaultTask() {
+    @get:InputFile
+    abstract val b64File: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun decode() {
+        val bytes = Base64.getMimeDecoder().decode(b64File.get().asFile.readText())
         val sha = MessageDigest.getInstance("SHA-256")
             .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
         check(sha == "09b0f7855237494a00fb1eae96ff83321da368061c5dcc77c3322a58f1f8c86f") {
             "Logo Bos hash mismatch: $sha"
         }
-        val f = outFile.asFile
+        val f = outputDir.get().file("drawable-nodpi/zeinthhub_logo.jpg").asFile
         f.parentFile.mkdirs()
         f.writeBytes(bytes)
     }
 }
-tasks.named("preBuild") { dependsOn(decodeZeinthLogo) }
+
+val decodeZeinthLogo = tasks.register<DecodeZeinthLogoTask>("decodeZeinthLogo") {
+    b64File.set(layout.projectDirectory.file("src/main/assets/zeinthhub-logo.jpg.b64"))
+}
+
 androidComponents {
     onVariants { variant ->
+        variant.sources.res?.addGeneratedSourceDirectory(decodeZeinthLogo, DecodeZeinthLogoTask::outputDir)
         // Per-ABI versionCode (Bitrise/Google pattern): base*1000 + ABI rank.
         // Universal lowest, specific ABI higher, so switching universal ->
         // arm64-v8a/armeabi-v7a (incl. in-app update) is never a downgrade;
