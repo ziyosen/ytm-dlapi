@@ -4,9 +4,12 @@ import android.app.Application
 import android.content.Context
 import com.metrolist.innertubex.InnerTube
 import com.metrolist.innertubex.extraction.ContentHints
-import com.metrolist.innertubex.extraction.PlayableStream
-import com.metrolist.innertubex.extraction.YouTubeStreams
-import com.metrolist.innertubex.extraction.potoken.WebViewTokenProvider
+import com.metrolist.innertubex.cipher.PlayerConfigRepository
+import com.metrolist.innertubex.cipher.RemotePlayerConfigStore
+import com.metrolist.innertubex.cipher.YouTubeCipherService
+import com.metrolist.innertubex.extraction.ExtractedStream
+import com.metrolist.innertubex.extraction.InnerTubeExtractor
+import com.metrolist.innertubex.extraction.YtConfigParserImpl
 import com.metrolist.innertubex.pages.SearchFilter
 import com.metrolist.innertubex.pages.SongItem
 import com.metrolist.innertubex.pages.YTItem
@@ -22,8 +25,6 @@ import org.json.JSONObject
 class ZeinthApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        // InnerTubeX mints PO tokens in a :potoken process; keep that process light.
-        if (getProcessName().endsWith(":potoken")) return
         ZeinthGraph.init(this)
     }
 }
@@ -142,7 +143,17 @@ object ZeinthGraph {
 class MusicRepository(context: Context) {
     private val httpClient = HttpClient(OkHttp)
     private val innerTube = InnerTube(httpClient = httpClient)
-    private val streams = YouTubeStreams(innerTube, tokenProvider = WebViewTokenProvider(context))
+    // InnerTubeX v0.14.0 (the latest release) exposes InnerTubeExtractor;
+    // YouTubeStreams/WebViewTokenProvider only exist on its unreleased main.
+    private val streams = run {
+        val configStore = RemotePlayerConfigStore(httpClient, PlayerConfigRepository.disabled())
+        val cipher = YouTubeCipherService(httpClient, configStore)
+        InnerTubeExtractor(
+            YtConfigParserImpl(httpClient, innerTube, configStore, cipherService = cipher),
+            cipher,
+            innerTube,
+        )
+    }
 
     suspend fun home(params: String? = null): HomeData {
         val page = innerTube.home(params)
@@ -167,10 +178,11 @@ class MusicRepository(context: Context) {
 
     suspend fun lyrics(song: Song): String? = innerTube.lyricsForVideo(song.id)?.text
 
-    suspend fun resolve(songId: String): PlayableStream =
-        streams.resolve(songId, ContentHints(wantVideo = false, sabrFirst = false))
+    suspend fun resolve(songId: String): ExtractedStream =
+        streams.extract(songId, ContentHints(wantVideo = false, sabrFirst = false))
+            ?: throw IllegalStateException("No playable stream for $songId")
 
-    suspend fun prewarm() = runCatching { streams.prewarm(ContentHints(wantVideo = false)) }
+    suspend fun prewarm() = runCatching { streams.prewarm() }
 
     private fun YTItem.toSongOrNull(): Song? = (this as? SongItem)?.toSong()
 

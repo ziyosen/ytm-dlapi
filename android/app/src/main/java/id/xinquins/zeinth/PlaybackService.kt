@@ -21,7 +21,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
-import com.metrolist.innertubex.extraction.PlayableStream
+import com.metrolist.innertubex.extraction.ExtractedStream
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
@@ -82,22 +82,16 @@ class PlaybackService : MediaSessionService() {
         val resolvingFactory = ResolvingDataSource.Factory(cacheFactory) { spec ->
             if (spec.uri.scheme != "zeinth") return@Factory spec
             val songId = spec.uri.lastPathSegment ?: throw IOException("Missing song id")
-            val playable = runBlocking(Dispatchers.IO) { ZeinthGraph.repository.resolve(songId) }
-            when (playable) {
-                is PlayableStream.Direct -> spec.buildUpon()
-                    .setUri(Uri.parse(playable.audioUrl))
-                    .setKey(songId)
-                    .setHttpRequestHeaders(playable.stream.headers)
-                    .build()
-                is PlayableStream.Hls -> spec.buildUpon()
-                    .setUri(Uri.parse(playable.url))
-                    .setKey(songId)
-                    .setHttpRequestHeaders(playable.stream.headers)
-                    .build()
-                is PlayableStream.Sabr -> throw IOException(
-                    "SABR-only stream is not supported in Zeinth Android v1 yet",
-                )
+            val playable: ExtractedStream =
+                runBlocking(Dispatchers.IO) { ZeinthGraph.repository.resolve(songId) }
+            if (playable.sabrBootstrap != null || playable.audioUrl.startsWith("sabr://")) {
+                throw IOException("SABR-only stream is not supported in Zeinth Android v1 yet")
             }
+            spec.buildUpon()
+                .setUri(Uri.parse(playable.audioUrl))
+                .setKey(songId)
+                .setHttpRequestHeaders(playable.headers)
+                .build()
         }
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingFactory))
@@ -268,11 +262,10 @@ class PlaybackService : MediaSessionService() {
             for (song in upcoming) {
                 runCatching {
                     val playable = ZeinthGraph.repository.resolve(song.id)
-                    val urlAndHeaders = when (playable) {
-                        is PlayableStream.Direct -> playable.audioUrl to playable.stream.headers
-                        is PlayableStream.Hls -> playable.url to playable.stream.headers
-                        is PlayableStream.Sabr -> null
-                    } ?: return@runCatching
+                    if (playable.sabrBootstrap != null || playable.audioUrl.startsWith("sabr://")) {
+                        return@runCatching
+                    }
+                    val urlAndHeaders = playable.audioUrl to playable.headers
                     val spec = DataSpec.Builder()
                         .setUri(Uri.parse(urlAndHeaders.first))
                         .setKey(song.id)
