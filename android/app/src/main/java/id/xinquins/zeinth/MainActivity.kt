@@ -710,7 +710,6 @@ private fun CollectionScreen(
         item {
             Text(s.collection, fontWeight = FontWeight.Black, fontSize = 28.sp, modifier = Modifier.padding(20.dp))
             Text("${s.language}: ${if (language == AppLanguage.ID) "Indonesia" else "English"}", color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
-            Text(s.cached, color = Accent, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
             crash?.let { Text(it.take(4000), color = Color(0xFFFCA5A5), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
         }
         if (favorites.isEmpty() && recent.isEmpty()) {
