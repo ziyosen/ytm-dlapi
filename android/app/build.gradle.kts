@@ -24,7 +24,7 @@ android {
         applicationId = "id.xinquins.zeinth"
         minSdk = 24
         targetSdk = 37
-        versionCode = 8
+        versionCode = 9
         versionName = "0.2.0"
     }
 
@@ -37,14 +37,25 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            // Fixed release keystore from GitHub Actions secrets (decoded by
+            // workflow). Never commit the keystore or passwords.
+            val ksPath = System.getenv("ZEINTH_KEYSTORE_PATH")
+            if (!ksPath.isNullOrBlank()) {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("ZEINTH_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("ZEINTH_KEY_ALIAS") ?: "zeinth"
+                keyPassword = System.getenv("ZEINTH_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
-            // Optimized test build: R8 + no debuggable ART checks (the v0.1 debug APK felt heavy).
-            // Signed with the debug key until Bos has a release keystore.
             isMinifyEnabled = true
             // Resource shrinking off: it can strip/mangle vector splash+icon resources on some OEMs; R8 code shrinking stays.
             isShrinkResources = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (!System.getenv("ZEINTH_KEYSTORE_PATH").isNullOrBlank()) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
@@ -143,7 +154,7 @@ androidComponents {
             val abi = output.filters.firstOrNull {
                 it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI
             }?.identifier
-            val base = output.versionCode.getOrElse(8)
+            val base = output.versionCode.getOrElse(9)
             output.versionCode.set(base * 1000 + (abiRank[abi] ?: 0))
         }
     }
