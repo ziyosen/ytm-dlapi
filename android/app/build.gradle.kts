@@ -1,3 +1,6 @@
+import java.security.MessageDigest
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -97,9 +100,9 @@ val decodeZeinthLogo by tasks.registering {
     inputs.file(b64)
     outputs.file(outFile)
     doLast {
-        val bytes = java.util.Base64.getMimeDecoder().decode(b64.asFile.readText())
-        val sha = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(bytes).joinToString("") { "%02x".format(it) }
+        val bytes = Base64.getMimeDecoder().decode(b64.asFile.readText())
+        val sha = MessageDigest.getInstance("SHA-256")
+            .digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
         check(sha == "09b0f7855237494a00fb1eae96ff83321da368061c5dcc77c3322a58f1f8c86f") {
             "Logo Bos hash mismatch: $sha"
         }
