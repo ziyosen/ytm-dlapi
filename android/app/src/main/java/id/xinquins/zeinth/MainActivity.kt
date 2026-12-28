@@ -901,12 +901,14 @@ private fun NowPlayingScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose, modifier = Modifier.size(56.dp)) {
-                    Icon(Icons.Filled.Close, contentDescription = s.close, modifier = Modifier.size(28.dp))
-                }
                 Text(s.nowPlaying, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             }
             Spacer(Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose, modifier = Modifier.size(56.dp)) {
+                    Icon(Icons.Filled.Close, contentDescription = s.close, modifier = Modifier.size(28.dp))
+                }
+            }
             val isVideoThumb = song.thumbnail?.contains("ytimg.com/vi/") == true ||
                 song.thumbnail?.contains("default.jpg") == true
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
