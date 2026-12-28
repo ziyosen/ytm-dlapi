@@ -165,12 +165,14 @@ private fun ZeinthApp() {
     }
 
     fun play(songs: List<Song>, index: Int) {
-        val service = PlaybackService.instance
-        if (service != null) service.playQueue(songs, index)
-        else ContextCompat.startForegroundService(
-            context,
-            PlaybackService.playQueueIntent(context, songs, index),
-        )
+        runCatching {
+            val service = PlaybackService.instance
+            if (service != null) service.playQueue(songs, index)
+            else ContextCompat.startForegroundService(
+                context,
+                PlaybackService.playQueueIntent(context, songs, index),
+            )
+        }.onFailure { error = it.message ?: s.error }
         recent = ZeinthGraph.store.recent()
     }
 
@@ -539,6 +541,9 @@ private fun CollectionScreen(
             Text(s.collection, fontWeight = FontWeight.Black, fontSize = 28.sp, modifier = Modifier.padding(20.dp))
             Text("${s.language}: ${if (language == AppLanguage.ID) "Indonesia" else "English"}", color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
             Text(s.cached, color = Accent, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+            val ctx = LocalContext.current
+            val crash = remember { CrashLog.last(ctx) }
+            if (crash != null) Text(crash, color = Color(0xFFFCA5A5), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
         }
         if (favorites.isEmpty() && recent.isEmpty()) {
             item { Text(s.emptyCollection, color = Muted, modifier = Modifier.padding(20.dp)) }

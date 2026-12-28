@@ -28,8 +28,35 @@ import org.json.JSONObject
 class ZeinthApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this)
         ZeinthGraph.init(this)
     }
+}
+
+/** Local-only crash log (no network, no secrets) so Bos can show Keira why it stopped. */
+object CrashLog {
+    @Volatile private var installed = false
+    fun install(context: Context) {
+        if (installed) return; installed = true
+        val app = context.applicationContext
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching {
+                val file = java.io.File(app.filesDir, "crash.log")
+                if (file.length() > 64_000) file.delete()
+                file.appendText(
+                    "\n--- ${java.util.Date()} thread=${thread.name} ---\n" +
+                        android.util.Log.getStackTraceString(error).take(8_000),
+                )
+            }
+            previous?.uncaughtException(thread, error)
+        }
+    }
+    fun last(context: Context): String? = runCatching {
+        java.io.File(context.filesDir, "crash.log").takeIf { it.exists() }
+            ?.readText()?.takeLast(2_000)
+    }.getOrNull()
+    fun clear(context: Context) { runCatching { java.io.File(context.filesDir, "crash.log").delete() } }
 }
 
 enum class AppLanguage(val code: String) { ID("id"), EN("en") }
@@ -321,9 +348,18 @@ class MusicRepository(context: Context) {
 
     suspend fun lyrics(song: Song): String? = innerTube.lyricsForVideo(song.id)?.text
 
-    suspend fun resolve(songId: String): ExtractedStream =
-        streams.extract(songId, ContentHints(wantVideo = false, sabrFirst = false))
+    private val resolvedCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, ExtractedStream>>()
+
+    suspend fun resolve(songId: String): ExtractedStream {
+        resolvedCache[songId]?.let { (at, stream) ->
+            if (System.currentTimeMillis() - at < 30 * 60_000L) return stream
+        }
+        val stream = streams.extract(songId, ContentHints(wantVideo = false, sabrFirst = false))
             ?: throw IllegalStateException("No playable stream for $songId")
+        if (resolvedCache.size > 64) resolvedCache.clear()
+        resolvedCache[songId] = System.currentTimeMillis() to stream
+        return stream
+    }
 
     suspend fun prewarm() = runCatching { streams.prewarm() }
 

@@ -117,6 +117,7 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                android.util.Log.e("Zeinth", "player error ${error.errorCodeName}", error)
                 val current = state.value.current
                 if (current != null && retryForId != current.id) {
                     retryForId = current.id
@@ -157,7 +158,7 @@ class PlaybackService : MediaSessionService() {
         scope.launch {
             while (true) {
                 // Position ticks must not recompose lists: separate flow, read only by mini/now-playing.
-                position.value = player.currentPosition.coerceAtLeast(0)
+                if (::player.isInitialized) position.value = runCatching { player.currentPosition }.getOrDefault(0L).coerceAtLeast(0)
                 delay(1_000)
             }
         }
@@ -181,14 +182,14 @@ class PlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Keep music alive when the task is swiped away while playing.
-        if (!player.playWhenReady || player.mediaItemCount == 0) stopSelf()
+        if (!::player.isInitialized || !player.playWhenReady || player.mediaItemCount == 0) stopSelf()
     }
 
     override fun onDestroy() {
         prefetchJob?.cancel()
-        mediaSession?.release()
-        player.release()
-        cache?.release()
+        runCatching { mediaSession?.release() }
+        if (::player.isInitialized) runCatching { player.release() }
+        runCatching { cache?.release() }
         scope.cancel()
         if (instance === this) instance = null
         super.onDestroy()
@@ -239,6 +240,10 @@ class PlaybackService : MediaSessionService() {
 
     private fun publish() {
         if (!::player.isInitialized) return
+        runCatching { publishUnsafe() }
+    }
+
+    private fun publishUnsafe() {
         val old = state.value
         val next = old.copy(
             index = if (old.queue.isEmpty()) -1 else player.currentMediaItemIndex.coerceIn(0, old.queue.lastIndex),
