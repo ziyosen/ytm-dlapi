@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -895,11 +897,13 @@ private fun NowPlayingScreen(
         // Weighted spacers share the empty space instead of dumping it all
         // under the controls. No like/comment/save/share buttons.
         Column(
-            Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 14.dp),
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = s.close) }
+                IconButton(onClick = onClose, modifier = Modifier.size(56.dp)) {
+                    Icon(Icons.Filled.Close, contentDescription = s.close, modifier = Modifier.size(28.dp))
+                }
                 Text(s.nowPlaying, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             }
             Spacer(Modifier.weight(1f))
@@ -975,11 +979,15 @@ private fun NowPlayingScreen(
                 }
             }
             Spacer(Modifier.weight(1.15f))
-            TextButton(onClick = onQueue, modifier = Modifier.heightIn(min = 48.dp)) {
+            TextButton(
+                onClick = onQueue,
+                modifier = Modifier.heightIn(min = 56.dp),
+                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp),
+            ) {
                 Text(
                     s.queue.uppercase(),
-                    color = Muted,
-                    fontSize = 13.sp,
+                    color = Color.White,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.2.sp,
                 )
