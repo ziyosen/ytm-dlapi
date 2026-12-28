@@ -1,0 +1,311 @@
+package id.xinquins.zeinth
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.net.Uri
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.metrolist.innertubex.extraction.PlayableStream
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+
+data class PlayerUiState(
+    val queue: List<Song> = emptyList(),
+    val index: Int = -1,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val positionMs: Long = 0,
+    val durationMs: Long = 0,
+    val shuffle: Boolean = false,
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val error: String? = null,
+) {
+    val current: Song? get() = queue.getOrNull(index)
+}
+
+@UnstableApi
+class PlaybackService : MediaSessionService() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private lateinit var player: ExoPlayer
+    private var mediaSession: MediaSession? = null
+    private var cache: SimpleCache? = null
+    private var prefetchJob: Job? = null
+    private var retries = 0
+    private var retryForId: String? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        ZeinthGraph.init(this)
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36")
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(30_000)
+            .setAllowCrossProtocolRedirects(true)
+        val simpleCache = SimpleCache(
+            File(cacheDir, "zeinth-audio-cache"),
+            LeastRecentlyUsedCacheEvictor(512L * 1024 * 1024),
+            androidx.media3.database.StandaloneDatabaseProvider(this),
+        )
+        cache = simpleCache
+        val cacheFactory = CacheDataSource.Factory()
+            .setCache(simpleCache)
+            .setUpstreamDataSourceFactory(httpFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val resolvingFactory = ResolvingDataSource.Factory(cacheFactory) { spec ->
+            if (spec.uri.scheme != "zeinth") return@Factory spec
+            val songId = spec.uri.lastPathSegment ?: throw IOException("Missing song id")
+            val playable = runBlocking(Dispatchers.IO) { ZeinthGraph.repository.resolve(songId) }
+            when (playable) {
+                is PlayableStream.Direct -> spec.buildUpon()
+                    .setUri(Uri.parse(playable.audioUrl))
+                    .setKey(songId)
+                    .setHttpRequestHeaders(playable.stream.headers)
+                    .build()
+                is PlayableStream.Hls -> spec.buildUpon()
+                    .setUri(Uri.parse(playable.url))
+                    .setKey(songId)
+                    .setHttpRequestHeaders(playable.stream.headers)
+                    .build()
+                is PlayableStream.Sabr -> throw IOException(
+                    "SABR-only stream is not supported in Zeinth Android v1 yet",
+                )
+            }
+        }
+        player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingFactory))
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                true,
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+        player.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                publish()
+                if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                    retries = 0
+                    retryForId = null
+                    state.value.current?.let { ZeinthGraph.store.addRecent(it) }
+                    prefetchNext()
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val current = state.value.current
+                if (current != null && retryForId != current.id) {
+                    retryForId = current.id
+                    retries = 0
+                }
+                if (current != null && retries < 3) {
+                    retries += 1
+                    val attempt = retries
+                    scope.launch {
+                        delay(attempt * 2_000L)
+                        // Anti-skip, same as web: retry this song, never jump away by ourselves.
+                        player.seekTo(player.currentMediaItemIndex, player.currentPosition)
+                        player.prepare()
+                        player.play()
+                    }
+                    state.value = state.value.copy(error = null, isBuffering = true)
+                } else {
+                    player.pause()
+                    state.value = state.value.copy(
+                        isPlaying = false,
+                        isBuffering = false,
+                        error = error.message ?: error.errorCodeName,
+                    )
+                }
+            }
+        })
+        val sessionActivity = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        mediaSession = MediaSession.Builder(this, player)
+            .setId("zeinth")
+            .setSessionActivity(sessionActivity)
+            .build()
+        instance = this
+        scope.launch {
+            while (true) {
+                publish()
+                delay(500)
+            }
+        }
+        scope.launch(Dispatchers.IO) { ZeinthGraph.repository.prewarm() }
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        if (intent?.action == ACTION_PLAY_QUEUE) {
+            val songs = runCatching {
+                val array = JSONArray(intent.getStringExtra(EXTRA_QUEUE) ?: "[]")
+                List(array.length()) { Song.fromJson(array.getJSONObject(it)) }
+            }.getOrDefault(emptyList())
+            val index = intent.getIntExtra(EXTRA_INDEX, 0)
+            if (songs.isNotEmpty()) playQueue(songs, index)
+        }
+        return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep music alive when the task is swiped away while playing.
+        if (!player.playWhenReady || player.mediaItemCount == 0) stopSelf()
+    }
+
+    override fun onDestroy() {
+        prefetchJob?.cancel()
+        mediaSession?.release()
+        player.release()
+        cache?.release()
+        scope.cancel()
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
+
+    fun playQueue(songs: List<Song>, index: Int) {
+        val items = songs.map { song ->
+            MediaItem.Builder()
+                .setMediaId(song.id)
+                .setUri(Uri.parse("zeinth://song/${song.id}"))
+                .setMediaMetadata(
+                    MediaMetadata.Builder()
+                        .setTitle(song.title)
+                        .setArtist(song.artist)
+                        .setArtworkUri(song.thumbnail?.let(Uri::parse))
+                        .setIsPlayable(true)
+                        .build(),
+                )
+                .build()
+        }
+        retries = 0
+        retryForId = null
+        state.value = state.value.copy(queue = songs, index = index.coerceIn(0, songs.lastIndex), error = null)
+        player.setMediaItems(items, index.coerceIn(0, songs.lastIndex), 0)
+        player.prepare()
+        player.play()
+        ZeinthGraph.store.addRecent(songs[index.coerceIn(0, songs.lastIndex)])
+        prefetchNext()
+    }
+
+    fun togglePlayPause() = if (player.isPlaying) player.pause() else player.play()
+    fun next() = player.seekToNextMediaItem()
+    fun previous() = player.seekToPreviousMediaItem()
+    fun seekTo(positionMs: Long) = player.seekTo(positionMs)
+    fun seekToIndex(index: Int) {
+        player.seekTo(index, 0)
+        player.play()
+    }
+    fun toggleShuffle() { player.shuffleModeEnabled = !player.shuffleModeEnabled; publish() }
+    fun cycleRepeat() {
+        player.repeatMode = when (player.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+        publish()
+    }
+
+    private fun publish() {
+        if (!::player.isInitialized) return
+        val old = state.value
+        state.value = old.copy(
+            index = if (old.queue.isEmpty()) -1 else player.currentMediaItemIndex.coerceIn(0, old.queue.lastIndex),
+            isPlaying = player.isPlaying,
+            isBuffering = player.playbackState == Player.STATE_BUFFERING,
+            positionMs = player.currentPosition.coerceAtLeast(0),
+            durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+                ?: ((old.current?.durationSeconds ?: 0) * 1000L),
+            shuffle = player.shuffleModeEnabled,
+            repeatMode = player.repeatMode,
+        )
+    }
+
+    private fun prefetchNext() {
+        prefetchJob?.cancel()
+        val snapshot = state.value
+        val upcoming = listOf(snapshot.index + 1, snapshot.index + 2)
+            .mapNotNull { snapshot.queue.getOrNull(it) }
+        if (upcoming.isEmpty()) return
+        prefetchJob = scope.launch(Dispatchers.IO) {
+            delay(1_500)
+            for (song in upcoming) {
+                runCatching {
+                    val playable = ZeinthGraph.repository.resolve(song.id)
+                    val urlAndHeaders = when (playable) {
+                        is PlayableStream.Direct -> playable.audioUrl to playable.stream.headers
+                        is PlayableStream.Hls -> playable.url to playable.stream.headers
+                        is PlayableStream.Sabr -> null
+                    } ?: return@runCatching
+                    val spec = DataSpec.Builder()
+                        .setUri(Uri.parse(urlAndHeaders.first))
+                        .setKey(song.id)
+                        .setHttpRequestHeaders(urlAndHeaders.second)
+                        .setLength(1024L * 1024)
+                        .build()
+                    val dataSource = CacheDataSource.Factory()
+                        .setCache(cache ?: return@runCatching)
+                        .setUpstreamDataSourceFactory(DefaultHttpDataSource.Factory())
+                        .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                        .createDataSource()
+                    CacheWriter(dataSource, spec, null, null).cache()
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val ACTION_PLAY_QUEUE = "id.xinquins.zeinth.PLAY_QUEUE"
+        const val EXTRA_QUEUE = "queue"
+        const val EXTRA_INDEX = "index"
+        private val state = MutableStateFlow(PlayerUiState())
+        val uiState: StateFlow<PlayerUiState> = state.asStateFlow()
+        var instance: PlaybackService? = null
+            private set
+
+        fun playQueueIntent(context: android.content.Context, songs: List<Song>, index: Int): Intent {
+            val array = JSONArray()
+            songs.forEach { array.put(it.toJson()) }
+            return Intent(context, PlaybackService::class.java)
+                .setAction(ACTION_PLAY_QUEUE)
+                .putExtra(EXTRA_QUEUE, array.toString())
+                .putExtra(EXTRA_INDEX, index)
+        }
+    }
+}
