@@ -110,7 +110,8 @@ jobs:
         run: |
           set -euo pipefail
           APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner -type f | sort | tail -1)"
-          for apk in dist/*.apk; do "$APKSIGNER" verify --print-certs "$apk" | grep -E 'Signer #1 certificate SHA-256 digest'; done | sort -u > /tmp/sigs.txt
+          for apk in dist/*.apk; do "$APKSIGNER" verify --print-certs "$apk"; done > /tmp/certs.txt
+          grep -oiE 'certificate SHA-256 digest: [0-9a-f]+' /tmp/certs.txt | tr 'A-F' 'a-f' | sort -u > /tmp/sigs.txt
           cat /tmp/sigs.txt
           test "$(wc -l < /tmp/sigs.txt)" -eq 1
 
