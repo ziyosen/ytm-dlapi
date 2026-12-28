@@ -75,6 +75,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -345,6 +349,19 @@ private fun ZeinthApp() {
     // retained focus is cleared on tab change / player open so the keyboard
     // cannot pop up by itself when returning to Cari or Riwayat.
     LaunchedEffect(tabName, showNowPlaying) { focusManager.clearFocus(force = true) }
+    // Bos: typing in WhatsApp then returning must not restore the search/
+    // cookie field focus (and its keyboard). Clear focus on every resume;
+    // keyboard then only appears when Bos taps a field himself.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME || event == Lifecycle.Event.ON_PAUSE) {
+                focusManager.clearFocus(force = true)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(Unit) {
         loadHome()
         delay(750)
