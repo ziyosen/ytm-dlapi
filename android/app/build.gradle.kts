@@ -118,5 +118,22 @@ val decodeZeinthLogo by tasks.registering(DecodeZeinthLogoTask::class) {
 androidComponents {
     onVariants { variant ->
         variant.sources.res?.addGeneratedSourceDirectory(decodeZeinthLogo) { it.outputDir }
+        // Per-ABI versionCode (Bitrise/Google pattern): base*1000 + ABI rank.
+        // Universal lowest, specific ABI higher, so switching universal ->
+        // arm64-v8a/armeabi-v7a (incl. in-app update) is never a downgrade;
+        // next release base+1 beats every ABI of this release.
+        val abiRank = mapOf(
+            "armeabi-v7a" to 1,
+            "arm64-v8a" to 2,
+            "x86" to 3,
+            "x86_64" to 4,
+        )
+        variant.outputs.forEach { output ->
+            val abi = output.filters.firstOrNull {
+                it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI
+            }?.identifier
+            val base = output.versionCode.getOrElse(6)
+            output.versionCode.set(base * 1000 + (abiRank[abi] ?: 0))
+        }
     }
 }
