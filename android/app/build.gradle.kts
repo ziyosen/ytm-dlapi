@@ -24,7 +24,7 @@ android {
         applicationId = "id.xinquins.zeinth"
         minSdk = 24
         targetSdk = 37
-        versionCode = 7
+        versionCode = 8
         versionName = "0.2.0"
     }
 
@@ -143,7 +143,7 @@ androidComponents {
             val abi = output.filters.firstOrNull {
                 it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI
             }?.identifier
-            val base = output.versionCode.getOrElse(7)
+            val base = output.versionCode.getOrElse(8)
             output.versionCode.set(base * 1000 + (abiRank[abi] ?: 0))
         }
     }

@@ -23,15 +23,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -42,7 +41,6 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
@@ -69,6 +67,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -470,7 +469,6 @@ private fun ZeinthApp() {
             onFavorite = {
                 player.current?.let { favorites = ZeinthGraph.store.toggleFavorite(it) }
             },
-            onMix = { player.current?.let { startMix(it) } },
         )
     }
 
@@ -890,32 +888,35 @@ private fun NowPlayingScreen(
     onRepeat: () -> Unit,
     onQueue: () -> Unit,
     onFavorite: () -> Unit,
-    onMix: () -> Unit,
 ) {
     val song = player.current ?: return
     Surface(Modifier.fillMaxSize(), color = Bg) {
+        // YTM-style balance (Bos reference 2026-12-28): cover sits in the
+        // middle, controls below it, queue as small text at bottom center.
+        // Weighted spacers share the empty space instead of dumping it all
+        // under the controls. No like/comment/save/share buttons.
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 14.dp),
+            Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = s.close) }
                 Text(s.nowPlaying, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                IconButton(onClick = onQueue) { Icon(Icons.Filled.QueueMusic, contentDescription = s.queue) }
             }
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.weight(1f))
             val isVideoThumb = song.thumbnail?.contains("ytimg.com/vi/") == true ||
                 song.thumbnail?.contains("default.jpg") == true
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (isVideoThumb) {
                     // YouTube video thumbnail is 16:9; showing it square with
                     // Crop zoomed/cropped Bos's cover. Normal YTM size, calm.
-                    Cover(song, Modifier.fillMaxWidth().aspectRatio(16f / 9f), 16, px = 800, scale = ContentScale.Fit)
+                    Cover(song, Modifier.widthIn(max = 560.dp).fillMaxWidth().aspectRatio(16f / 9f), 16, px = 800, scale = ContentScale.Fit)
                 } else {
-                    Cover(song, Modifier.fillMaxWidth(0.82f).aspectRatio(1f), 16, px = 800, scale = ContentScale.Fit)
+                    Cover(song, Modifier.widthIn(max = 420.dp).fillMaxWidth(0.82f).aspectRatio(1f), 16, px = 800, scale = ContentScale.Fit)
                 }
             }
-            Spacer(Modifier.height(24.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.height(28.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(song.title, fontWeight = FontWeight.Black, fontSize = 24.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(song.artist, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -974,18 +975,15 @@ private fun NowPlayingScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(20.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = onMix, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Filled.Headphones, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(s.mix)
-                }
-                Button(onClick = onQueue, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Filled.QueueMusic, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(s.queue)
-                }
+            Spacer(Modifier.weight(1.15f))
+            TextButton(onClick = onQueue, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(
+                    s.queue.uppercase(),
+                    color = Muted,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp,
+                )
             }
         }
     }
