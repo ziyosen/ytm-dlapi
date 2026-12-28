@@ -47,6 +47,13 @@ android {
         compose = true
     }
     packaging {
+        // AGP 9: configure native-library extraction here, not via the
+        // manifest extractNativeLibs attribute (specifying both fails
+        // packageRelease). Legacy packaging = compressed .so in the APK,
+        // extracted on install, matching the previous extractNativeLibs=true.
+        jniLibs {
+            useLegacyPackaging = true
+        }
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
 }
