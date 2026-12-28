@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -141,32 +142,27 @@ private fun ZeinthTheme(content: @Composable () -> Unit) {
 }
 
 /**
- * Approved Zeinth Music mark drawn in Compose (mint-cyan-indigo-violet disc,
- * white play, equalizer bars) so the header/splash gradient always renders;
- * a vector-gradient drawable can fall back to a flat/red disc on some OEMs.
+ * Bos's chosen Zeinth Music mark: red disc, white ring + play, mint dot.
+ * Drawn in Compose for header/splash so it renders identically on every OEM.
  */
 @Composable
 private fun ZeinthLogo(modifier: Modifier = Modifier) {
     Box(
         modifier.clip(CircleShape).background(
-            Brush.linearGradient(listOf(Accent, Color(0xFF22D3EE), Color(0xFF6366F1), Color(0xFF9333EA))),
+            Brush.linearGradient(listOf(Color(0xFFFF2D55), Color(0xFFE60023), Color(0xFFB3001B))),
         ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Filled.PlayArrow, contentDescription = "Zeinth Music", tint = Color.White, modifier = Modifier.fillMaxSize(0.58f))
-        Row(
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            listOf(5, 8, 11, 8).forEach { h ->
-                Box(Modifier.width(2.dp).height(h.dp).clip(RoundedCornerShape(1.dp)).background(Color.White.copy(alpha = 0.85f)))
-            }
-        }
+        Box(Modifier.fillMaxSize(0.88f).border(2.dp, Color.White.copy(alpha = 0.92f), CircleShape))
+        Icon(Icons.Filled.PlayArrow, contentDescription = "Zeinth Music", tint = Color.White, modifier = Modifier.fillMaxSize(0.60f))
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 7.dp)
+                .size(7.dp).clip(CircleShape).background(Accent),
+        )
     }
 }
 
-private enum class Tab { HOME, SEARCH, COLLECTION }
+private enum class Tabprivate enum class Tab { HOME, SEARCH, COLLECTION }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @UnstableApi

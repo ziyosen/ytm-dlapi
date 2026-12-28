@@ -1,20 +1,13 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Approved Zeinth Music direction: mint-cyan-violet disc, white Z/play ribbon, equalizer bars. -->
-    <path android:pathData="M54,54 m-44,0 a44,44 0 1,0 88,0 a44,44 0 1,0 -88,0">
-        <aapt:attr name="android:fillColor">
-            <gradient android:type="linear" android:startX="18" android:startY="14" android:endX="92" android:endY="96">
-                <item android:offset="0" android:color="#5EEAD4" />
-                <item android:offset="0.45" android:color="#22D3EE" />
-                <item android:offset="0.75" android:color="#6366F1" />
-                <item android:offset="1" android:color="#9333EA" />
-            </gradient>
-        </aapt:attr>
-    </path>
-    <path android:fillColor="#FFFFFF" android:fillAlpha="0.88"
-        android:pathData="M28,51 h4.5 v19 h-4.5 Z M35,44 h4.5 v26 h-4.5 Z" />
+    <!-- Bos's chosen mark: red disc, white ring + play, mint dot. -->
+    <path android:fillColor="#E60023"
+        android:pathData="M54,54 m-46,0 a46,46 0 1,0 92,0 a46,46 0 1,0 -92,0" />
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="3"
+        android:pathData="M54,54 m-40,0 a40,40 0 1,0 80,0 a40,40 0 1,0 -80,0" />
     <path android:fillColor="#FFFFFF"
-        android:pathData="M45,29 Q45,22 52,24 L80,46 Q87,52 80,58 L52,84 Q45,86 45,79 L45,75 Q45,71 49,68 L65,54 L49,40 Q45,37 45,33 Z" />
+        android:pathData="M44,34 L76,54 L44,74 Z" />
+    <path android:fillColor="#5EEAD4"
+        android:pathData="M82,26 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
 </vector>
