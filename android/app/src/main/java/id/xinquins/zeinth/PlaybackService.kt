@@ -25,6 +25,8 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
+import androidx.media3.session.CacheBitmapLoader
+import androidx.media3.session.DataSourceBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSessionService
 import com.metrolist.innertubex.extraction.ExtractedStream
@@ -179,17 +181,24 @@ class PlaybackService : MediaSessionService() {
         )
         // Real media notification: cover/title/artist + prev/play-pause/next
         // from Media3, instead of the placeholder staying forever.
-        runCatching {
-            val provider = DefaultMediaNotificationProvider.Builder(this)
-                .setChannelId("zeinth-playback")
-                .build()
-            provider.setSmallIcon(R.drawable.ic_zeinth_logo)
-            setMediaNotificationProvider(provider)
-        }
+        val provider = DefaultMediaNotificationProvider.Builder(this)
+            .setChannelId("zeinth-playback")
+            .build()
+        // Small icon must be an alpha-mask vector, not the bitmap logo.
+        provider.setSmallIcon(R.drawable.ic_launcher_monochrome)
+        setMediaNotificationProvider(provider)
         mediaSession = MediaSession.Builder(this, player)
             .setId("zeinth")
             .setSessionActivity(sessionActivity)
+            // Load remote artworkUri into the notification cover.
+            .setBitmapLoader(CacheBitmapLoader(DataSourceBitmapLoader.Builder(this).build()))
             .build()
+        // Root cause of placeholder-only notification: UI talks to this
+        // service directly and no MediaController ever connects, so
+        // onGetSession() is never called and MediaSessionService never
+        // learned about the session to post/update the media notification
+        // (cover/title/artist/prev/play-pause/next). Register it explicitly.
+        addSession(mediaSession!!)
         instance = this
         scope.launch {
             while (true) {
@@ -221,7 +230,7 @@ class PlaybackService : MediaSessionService() {
             val notification = builder
                 .setContentTitle("ZeinthHub Music")
                 .setContentText(state.value.current?.let { "${it.title} • ${it.artist}" } ?: "Siap memutar musik")
-                .setSmallIcon(R.drawable.ic_zeinth_logo)
+                .setSmallIcon(R.drawable.ic_launcher_monochrome)
                 .setContentIntent(openApp)
                 .setOngoing(true)
                 .build()
