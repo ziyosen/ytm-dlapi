@@ -122,19 +122,25 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         ZeinthGraph.init(this)
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Accent,
-                    background = Bg,
-                    surface = SurfaceCard,
-                    onBackground = Color(0xFFF8FAFC),
-                    onSurface = Color(0xFFF8FAFC),
-                ),
-            ) {
+            ZeinthTheme {
                 ZeinthApp()
             }
         }
     }
+}
+
+@Composable
+private fun ZeinthTheme(content: @Composable () -> Unit) {
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Accent,
+            background = Bg,
+            surface = SurfaceCard,
+            onBackground = Color(0xFFF8FAFC),
+            onSurface = Color(0xFFF8FAFC),
+        ),
+        content = content,
+    )
 }
 
 private enum class Tab { HOME, SEARCH, COLLECTION }
@@ -484,10 +490,6 @@ private fun HomeScreen(
     onMix: (Song) -> Unit,
     onFavorite: (Song) -> Unit,
 ) {
-    val favoriteIds = remember(favorites) { favorites.mapTo(HashSet()) { it.id } }
-    var crash by remember { mutableStateOf<String?>(null) }
-    val ctx = LocalContext.current
-    LaunchedEffect(Unit) { crash = withContext(Dispatchers.IO) { CrashLog.last(ctx) } }
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
         item { Header(s, language, onLanguage) }
         if (!home?.chips.isNullOrEmpty()) {
@@ -625,6 +627,10 @@ private fun CollectionScreen(
     onMix: (Song) -> Unit,
     onFavorite: (Song) -> Unit,
 ) {
+    val favoriteIds = remember(favorites) { favorites.mapTo(HashSet()) { it.id } }
+    var crash by remember { mutableStateOf<String?>(null) }
+    val ctx = LocalContext.current
+    LaunchedEffect(Unit) { crash = withContext(Dispatchers.IO) { CrashLog.last(ctx) } }
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
         item { Header(s, language, onLanguage) }
         item {
