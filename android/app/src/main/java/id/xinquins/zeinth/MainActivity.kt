@@ -897,7 +897,7 @@ private fun NowPlayingScreen(
         // Weighted spacers share the empty space instead of dumping it all
         // under the controls. No like/comment/save/share buttons.
         Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 20.dp),
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 72.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
