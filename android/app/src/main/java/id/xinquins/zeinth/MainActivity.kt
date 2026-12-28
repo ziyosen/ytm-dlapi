@@ -9,6 +9,9 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.ui.draw.shadow
+import androidx.compose.material.icons.filled.History
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -349,7 +352,7 @@ private fun ZeinthApp() {
                             favorites = ZeinthGraph.store.favorites()
                             recent = ZeinthGraph.store.recent()
                         },
-                        icon = { Icon(Icons.Filled.LibraryMusic, contentDescription = s.collection) },
+                        icon = { Icon(Icons.Filled.History, contentDescription = s.collection) },
                         label = { Text(s.collection) },
                     )
                 }
@@ -514,18 +517,30 @@ private fun ZeinthApp() {
             Text(s.queue, fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.padding(20.dp))
             LazyColumn(Modifier.height(520.dp)) {
                 itemsIndexed(player.queue, key = { index, song -> "$index-${song.id}" }, contentType = { _, _ -> "song" }) { index, song ->
-                    SongRow(
-                        song = song,
-                        s = s,
-                        active = index == player.index,
-                        favorite = favoriteIds.contains(song.id),
-                        onPlay = {
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
                             PlaybackService.instance?.seekToIndex(index)
                             showQueue = false
-                        },
-                        onMix = { startMix(song) },
-                        onFavorite = { favorites = ZeinthGraph.store.toggleFavorite(song) },
-                    )
+                        }.padding(horizontal = 20.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("${index + 1}",
+                            color = if (index == player.index) Accent else Muted,
+                            fontWeight = FontWeight.Bold, fontSize = 15.sp,
+                            modifier = Modifier.width(36.dp))
+                        Cover(song, Modifier.size(48.dp), 10)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(song.title,
+                                fontWeight = if (index == player.index) FontWeight.Bold else FontWeight.Normal,
+                                color = if (index == player.index) Accent else Color.White,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(song.artist, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (index == player.index) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Accent)
+                        }
+                    }
                 }
             }
         }
@@ -631,22 +646,29 @@ private fun HomeScreen(
                 }
             }
         }
-        home?.sections?.forEachIndexed { sectionIndex, section ->
-            item(key = "section-$sectionIndex-${section.title}", contentType = "section") {
-                Text(
-                    section.title,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 20.sp,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                )
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+        val banned = listOf("stasiun", "dengarkan bersama", "listen together", "mulai", "rilis baru", "rilis terbaru", "new release")
+        val sections = home?.sections.orEmpty().filter { sec -> banned.none { sec.title.lowercase().contains(it) } }
+        val favoriteIds = favorites.mapTo(HashSet()) { it.id }
+        sections.forEachIndexed { sectionIndex, section ->
+            val title = if (sectionIndex == 0) {
+                if (language == AppLanguage.ID) "Mix lagu" else "Song mix"
+            } else section.title
+            item(key = "home-header-$sectionIndex-${section.title}", contentType = "header") {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    itemsIndexed(section.songs.take(16), key = { index, song -> "$index-${song.id}" }, contentType = { _, _ -> "card" }) { index, song ->
-                        SongCard(song, onClick = { onPlay(section.songs, index) }, onMix = { onMix(song) }, s = s)
+                    Text(title, fontWeight = FontWeight.Bold, fontSize = 22.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Button(onClick = { onPlay(section.songs, 0) }, shape = RoundedCornerShape(20.dp)) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp)); Text(s.playAll)
                     }
                 }
+            }
+            itemsIndexed(section.songs.take(8), key = { index, song -> "home-$sectionIndex-$index-${song.id}" }, contentType = { _, _ -> "song" }) { index, song ->
+                SongRow(song, s, false, favoriteIds.contains(song.id),
+                    onPlay = { onPlay(section.songs, index) }, onMix = { onMix(song) }, onFavorite = { onFavorite(song) })
             }
         }
     }
@@ -727,6 +749,86 @@ private fun SearchScreen(
     }
 }
 
+
+/** Optional manual cookie: button opens paste field; no cookie = anonymous. */
+@Composable
+private fun CookieSection(language: AppLanguage) {
+    val ctx = LocalContext.current
+    val id = language == AppLanguage.ID
+    var saved by remember { mutableStateOf(CookieStore.has(ctx)) }
+    var input by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf<String?>(null) }
+    var showInput by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+        Text(if (id) "Cookie YouTube (opsional)" else "YouTube cookie (optional)",
+            fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        Text(
+            if (id) "Boleh dikosongkan, aplikasi tetap jalan anonim. Kalau diisi cookie akunmu sendiri, Mix/search jadi personal. Cookie cuma tersimpan terenkripsi di HP ini, tidak dikirim ke server Zeinth. Risiko: akun bisa kena batasan YouTube."
+            else "You may leave this empty; the app stays anonymous. With your own cookie, Mix/search become personal. It stays encrypted on this phone only. Risk: YouTube may restrict the account.",
+            color = Muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp),
+        )
+        Text(
+            when {
+                saved && id -> "Status: cookie tersimpan di HP ini."
+                saved -> "Status: cookie saved on this phone."
+                id -> "Status: belum ada cookie, aplikasi anonim."
+                else -> "Status: no cookie, app is anonymous."
+            },
+            color = Accent, fontSize = 13.sp,
+        )
+        Button(
+            onClick = { showInput = !showInput },
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).heightIn(min = 52.dp),
+        ) { Text(if (id) "Masukkan cookie" else "Enter cookie") }
+        if (showInput) {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                label = { Text(if (id) "Tempel cookie di sini" else "Paste cookie here") },
+                visualTransformation = PasswordVisualTransformation(),
+                singleLine = false,
+                maxLines = 3,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            )
+            Row {
+                Button(
+                    onClick = {
+                        if (CookieStore.save(ctx, input)) {
+                            saved = true; input = ""; showInput = false
+                            message = if (id) "Cookie tersimpan. Tutup-buka aplikasi, lalu coba Mix lagi."
+                            else "Cookie saved. Restart the app, then try Mix again."
+                        } else {
+                            message = if (id) "Cookie tidak valid, cek tempelannya."
+                            else "Invalid cookie, check what you pasted."
+                        }
+                    },
+                    enabled = input.isNotBlank(),
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text(if (id) "Simpan cookie" else "Save cookie") }
+                Spacer(Modifier.width(10.dp))
+                TextButton(
+                    onClick = {
+                        CookieStore.clear(ctx); saved = false; input = ""
+                        message = if (id) "Cookie dihapus dari HP ini." else "Cookie removed from this phone."
+                    },
+                    enabled = saved,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text(if (id) "Hapus cookie" else "Remove cookie") }
+            }
+        }
+        if (saved && !showInput) {
+            TextButton(
+                onClick = {
+                    CookieStore.clear(ctx); saved = false; input = ""
+                    message = if (id) "Cookie dihapus dari HP ini." else "Cookie removed from this phone."
+                },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text(if (id) "Hapus cookie" else "Remove cookie") }
+        }
+        message?.let { Text(it, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp)) }
+    }
+}
+
 @Composable
 private fun CollectionScreen(
     s: Strings,
@@ -742,6 +844,7 @@ private fun CollectionScreen(
     updateMessage: String?,
 ) {
     val favoriteIds = remember(favorites) { favorites.mapTo(HashSet()) { it.id } }
+    var showFavorites by rememberSaveable { mutableStateOf(false) }
     var crash by remember { mutableStateOf<String?>(null) }
     val ctx = LocalContext.current
     LaunchedEffect(Unit) { crash = withContext(Dispatchers.IO) { CrashLog.last(ctx) } }
@@ -767,24 +870,33 @@ private fun CollectionScreen(
             updateMessage?.let {
                 Text(it, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
             }
+            CookieSection(language)
             crash?.let { Text(it.take(4000), color = Color(0xFFFCA5A5), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
         }
-        if (favorites.isEmpty() && recent.isEmpty()) {
-            item { Text(s.emptyCollection, color = Muted, modifier = Modifier.padding(20.dp)) }
-        }
-        if (favorites.isNotEmpty()) {
-            item { Text(s.favorites, fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.padding(20.dp)) }
-            itemsIndexed(favorites, key = { index, song -> "fav-$index-${song.id}" }, contentType = { _, _ -> "song" }) { index, song ->
-                SongRow(song, s, false, true, { onPlay(favorites, index) }, { onMix(song) }, { onFavorite(song) })
+        item {
+            Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FilterChip(selected = !showFavorites, onClick = { showFavorites = false },
+                    label = { Text(s.recent) }, modifier = Modifier.heightIn(min = 48.dp))
+                FilterChip(selected = showFavorites, onClick = { showFavorites = true },
+                    label = { Text(s.favorites) },
+                    leadingIcon = { Icon(Icons.Filled.Favorite, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    modifier = Modifier.heightIn(min = 48.dp))
             }
         }
-        if (recent.isNotEmpty()) {
-            item { Text(s.recent, fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.padding(20.dp)) }
+        if (!showFavorites) {
+            if (recent.isEmpty()) {
+                item { Text(s.emptyCollection, color = Muted, modifier = Modifier.padding(20.dp)) }
+            }
             itemsIndexed(recent, key = { index, song -> "recent-$index-${song.id}" }, contentType = { _, _ -> "song" }) { index, song ->
-                SongRow(
-                    song, s, false, favoriteIds.contains(song.id),
-                    { onPlay(recent, index) }, { onMix(song) }, { onFavorite(song) },
-                )
+                SongRow(song, s, false, favoriteIds.contains(song.id),
+                    { onPlay(recent, index) }, { onMix(song) }, { onFavorite(song) })
+            }
+        } else {
+            if (favorites.isEmpty()) {
+                item { Text(s.favorites, color = Muted, modifier = Modifier.padding(20.dp)) }
+            }
+            itemsIndexed(favorites, key = { index, song -> "fav-$index-${song.id}" }, contentType = { _, _ -> "song" }) { index, song ->
+                SongRow(song, s, false, true, { onPlay(favorites, index) }, { onMix(song) }, { onFavorite(song) })
             }
         }
     }
@@ -976,18 +1088,11 @@ private fun NowPlayingScreen(
                 }
             }
             Spacer(Modifier.height(28.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(song.title, fontWeight = FontWeight.Black, fontSize = 24.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(song.artist, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                IconButton(onClick = onFavorite) {
-                    Icon(
-                        if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                        contentDescription = s.favorite,
-                        tint = if (isFavorite) Accent else Color.White,
-                    )
-                }
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(song.title, fontWeight = FontWeight.Black, fontSize = 24.sp, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Text(song.artist, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
             Spacer(Modifier.height(14.dp))
             val duration = player.durationMs.coerceAtLeast(1)
@@ -1004,36 +1109,60 @@ private fun NowPlayingScreen(
                 Text(formatTime(player.durationMs), color = Muted, fontSize = 12.sp)
             }
             player.error?.let { Text(it, color = Color(0xFFFCA5A5), fontSize = 13.sp) }
-            Spacer(Modifier.height(14.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onShuffle) {
-                    Icon(Icons.Filled.Shuffle, contentDescription = s.shuffle, tint = if (player.shuffle) Accent else Color.White)
-                }
-                IconButton(onClick = onPrevious, modifier = Modifier.size(56.dp)) {
-                    Icon(Icons.Filled.SkipPrevious, contentDescription = s.previous, modifier = Modifier.size(36.dp))
-                }
+            Spacer(Modifier.height(10.dp))
+            // Neumorphism Soft UI dark click wheel (Bos pattern, own drawing):
+            // shuffle top, previous left, next right, play/pause bottom,
+            // favorite center. Clear white/accent icon contrast.
+            Box(
+                Modifier.size(264.dp).shadow(18.dp, CircleShape).clip(CircleShape)
+                    .background(Brush.linearGradient(listOf(Color(0xFF23232E), Color(0xFF121218))))
+                    .border(1.dp, Color(0xFF343442), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
                 Box(
-                    Modifier.size(64.dp).clip(CircleShape).background(Color.White).clickable(onClick = onToggle),
+                    Modifier.size(108.dp).clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(Color(0xFF0E0E14), Color(0xFF1B1B24))))
+                        .border(1.dp, Color(0xFF2C2C38), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (player.isBuffering) CircularProgressIndicator(color = Color.Black)
+                    IconButton(onClick = onFavorite, modifier = Modifier.size(56.dp)) {
+                        Icon(
+                            if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = s.favorite,
+                            tint = if (isFavorite) Accent else Color.White,
+                            modifier = Modifier.size(30.dp),
+                        )
+                    }
+                }
+                IconButton(onClick = onShuffle, modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp).size(56.dp)) {
+                    Icon(Icons.Filled.Shuffle, contentDescription = s.shuffle,
+                        tint = if (player.shuffle) Accent else Color.White, modifier = Modifier.size(28.dp))
+                }
+                IconButton(onClick = onPrevious, modifier = Modifier.align(Alignment.CenterStart).padding(start = 10.dp).size(56.dp)) {
+                    Icon(Icons.Filled.SkipPrevious, contentDescription = s.previous, tint = Color.White, modifier = Modifier.size(34.dp))
+                }
+                IconButton(onClick = onNext, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 10.dp).size(56.dp)) {
+                    Icon(Icons.Filled.SkipNext, contentDescription = s.next, tint = Color.White, modifier = Modifier.size(34.dp))
+                }
+                Box(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).size(56.dp)
+                        .clip(CircleShape).clickable(onClick = onToggle),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (player.isBuffering) CircularProgressIndicator(color = Color.White, modifier = Modifier.size(30.dp))
                     else Icon(
                         if (player.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (player.isPlaying) s.pause else s.play,
-                        tint = Color.Black,
-                        modifier = Modifier.size(34.dp),
+                        tint = Color.White, modifier = Modifier.size(36.dp),
                     )
                 }
-                IconButton(onClick = onNext, modifier = Modifier.size(56.dp)) {
-                    Icon(Icons.Filled.SkipNext, contentDescription = s.next, modifier = Modifier.size(36.dp))
-                }
-                IconButton(onClick = onRepeat) {
-                    Icon(
-                        if (player.repeatMode == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                        contentDescription = s.repeat,
-                        tint = if (player.repeatMode == Player.REPEAT_MODE_OFF) Color.White else Accent,
-                    )
-                }
+            }
+            IconButton(onClick = onRepeat) {
+                Icon(
+                    if (player.repeatMode == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                    contentDescription = s.repeat,
+                    tint = if (player.repeatMode == Player.REPEAT_MODE_OFF) Muted else Accent,
+                )
             }
             Spacer(Modifier.weight(1.15f))
             TextButton(

@@ -29,6 +29,17 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import java.security.MessageDigest
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import okhttp3.Interceptor
+import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -124,7 +135,7 @@ data class Strings(
 
 fun stringsFor(language: AppLanguage): Strings = when (language) {
     AppLanguage.ID -> Strings(
-        "Beranda", "Cari", "Koleksi", "Musik sat-set, langsung dari HP kamu",
+        "Beranda", "Cari", "Riwayat", "Musik sat-set, langsung dari HP kamu",
         "Cari lagu atau tempel link", "Cari", "Memuat…", "Coba lagi",
         "Favorit", "Terakhir diputar", "Belum ada lagu tersimpan. Ketuk hati pada lagu untuk menyimpannya.",
         "Antrean", "Sedang diputar",
@@ -134,7 +145,7 @@ fun stringsFor(language: AppLanguage): Strings = when (language) {
         "Tempel link lagu, playlist, album, atau Mix juga bisa", "Putar semua", "Dari link", "lagu",
     )
     AppLanguage.EN -> Strings(
-        "Home", "Search", "Collection", "Fast music, straight from your phone",
+        "Home", "Search", "History", "Fast music, straight from your phone",
         "Search songs or paste a link", "Search", "Loading…", "Retry",
         "Favorites", "Recently played", "No saved songs yet. Tap the heart on a song to save it.",
         "Queue", "Now playing",
@@ -253,6 +264,103 @@ class LocalStore(context: Context) {
     }
 }
 
+/** Optional manual YouTube cookie: encrypted on this phone only, never sent
+ *  to a Zeinth server. Without a cookie the app stays fully anonymous. */
+object CookieStore {
+    private const val PREFS = "zeinth-cookie"
+    private const val KEY_ALIAS = "zeinth-cookie-key"
+    @Volatile private var cached: String? = null
+    @Volatile private var loaded = false
+
+    fun has(context: Context): Boolean = load(context) != null
+
+    fun save(context: Context, raw: String): Boolean = runCatching {
+        val cookie = raw.trim().removePrefix("Cookie:").trim()
+        if (cookie.isBlank() || !cookie.contains('=')) return false
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val body = cipher.doFinal(cookie.toByteArray(Charsets.UTF_8))
+        val stored = Base64.encodeToString(cipher.iv + body, Base64.NO_WRAP)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString("cookie", stored).apply()
+        cached = cookie; loaded = true
+        true
+    }.getOrDefault(false)
+
+    fun clear(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+        cached = null; loaded = true
+    }
+
+    fun load(context: Context): String? {
+        if (loaded) return cached
+        cached = runCatching {
+            val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString("cookie", null) ?: return@runCatching null
+            val all = Base64.decode(stored, Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, all.copyOfRange(0, 12)))
+            String(cipher.doFinal(all.copyOfRange(12, all.size)), Charsets.UTF_8)
+        }.getOrNull()
+        loaded = true
+        return cached
+    }
+
+    private fun secretKey(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .build(),
+        )
+        return gen.generateKey()
+    }
+
+    internal fun sapisidHash(cookie: String, origin: String, nowSeconds: Long): String? {
+        val sapisid = cookie.split(';').map { it.trim() }.firstNotNullOfOrNull { part ->
+            val i = part.indexOf('=')
+            if (i <= 0) null else part.substring(0, i) to part.substring(i + 1)
+        }?.takeIf { it.first in setOf("SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID") }?.second
+            ?: cookie.split(';').map { it.trim() }.firstNotNullOfOrNull { part ->
+                val i = part.indexOf('=')
+                if (i > 0 && part.substring(0, i) in setOf("SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID"))
+                    part.substring(i + 1) else null
+            } ?: return null
+        val digest = MessageDigest.getInstance("SHA-1")
+            .digest("$nowSeconds $sapisid $origin".toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+        return "SAPISIDHASH ${nowSeconds}_$digest"
+    }
+
+    internal fun isYouTubeHost(host: String): Boolean =
+        host == "youtube.com" || host.endsWith(".youtube.com")
+
+    /** Attaches the cookie only to YouTube hosts; anonymous otherwise. */
+    fun okHttpClient(context: Context): OkHttpClient {
+        val app = context.applicationContext
+        return OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            val request = chain.request()
+            val cookie = load(app)
+            if (cookie == null || !isYouTubeHost(request.url.host)) {
+                chain.proceed(request)
+            } else {
+                val origin = "https://music.youtube.com"
+                val builder = request.newBuilder()
+                    .header("Cookie", cookie)
+                    .header("Origin", origin)
+                    .header("X-Origin", origin)
+                sapisidHash(cookie, origin, System.currentTimeMillis() / 1000)?.let {
+                    builder.header("Authorization", it)
+                }
+                chain.proceed(builder.build())
+            }
+        }).build()
+    }
+}
+
 object ZeinthGraph {
     private lateinit var appContext: Context
 
@@ -267,7 +375,10 @@ object ZeinthGraph {
 }
 
 class MusicRepository(context: Context) {
-    private val httpClient = HttpClient(OkHttp)
+    // Optional cookie interceptor only touches *.youtube.com; no cookie = anonymous.
+    private val httpClient = HttpClient(OkHttp) {
+        engine { preconfigured = CookieStore.okHttpClient(context) }
+    }
     private val innerTube = InnerTube(httpClient = httpClient)
     // InnerTubeX v0.14.0 (the latest release) exposes InnerTubeExtractor;
     // YouTubeStreams/WebViewTokenProvider only exist on its unreleased main.
