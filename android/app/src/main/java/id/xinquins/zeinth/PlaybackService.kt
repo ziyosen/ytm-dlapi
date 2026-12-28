@@ -182,7 +182,6 @@ class PlaybackService : MediaSessionService() {
         runCatching {
             val provider = DefaultMediaNotificationProvider.Builder(this)
                 .setChannelId("zeinth-playback")
-                .setChannelName("ZeinthHub Music")
                 .build()
             provider.setSmallIcon(R.drawable.ic_zeinth_logo)
             setMediaNotificationProvider(provider)
