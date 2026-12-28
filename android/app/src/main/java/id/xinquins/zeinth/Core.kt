@@ -238,16 +238,15 @@ class LocalStore(context: Context) {
 }
 
 object ZeinthGraph {
-    lateinit var store: LocalStore
-        private set
-    lateinit var repository: MusicRepository
-        private set
+    private lateinit var appContext: Context
+
+    // Lazy: Application.onCreate must stay light so the first frame is not delayed
+    // by Ktor/InnerTube construction. First access happens from UI work, not startup.
+    val store: LocalStore by lazy { LocalStore(appContext) }
+    val repository: MusicRepository by lazy { MusicRepository(appContext) }
 
     fun init(context: Context) {
-        if (::repository.isInitialized) return
-        val app = context.applicationContext
-        store = LocalStore(app)
-        repository = MusicRepository(app)
+        if (!::appContext.isInitialized) appContext = context.applicationContext
     }
 }
 

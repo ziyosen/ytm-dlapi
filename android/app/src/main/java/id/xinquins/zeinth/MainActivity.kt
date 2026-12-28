@@ -76,6 +76,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -120,11 +121,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ZeinthGraph.init(this)
-        if (Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
-        }
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -151,12 +147,13 @@ private fun ZeinthApp() {
     val scope = rememberCoroutineScope()
     var language by remember { mutableStateOf(ZeinthGraph.store.language) }
     val s = stringsFor(language)
-    var tab by remember { mutableStateOf(Tab.HOME) }
+    var tabName by rememberSaveable { mutableStateOf(Tab.HOME.name) }
+    val tab = Tab.valueOf(tabName)
     var showSplash by remember { mutableStateOf(true) }
     var home by remember { mutableStateOf<HomeData?>(null) }
     var homeLoading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
     var outcome by remember { mutableStateOf<SearchOutcome?>(null) }
     var searching by remember { mutableStateOf(false) }
     var favorites by remember { mutableStateOf(ZeinthGraph.store.favorites()) }
@@ -185,6 +182,11 @@ private fun ZeinthApp() {
     }
 
     fun play(songs: List<Song>, index: Int) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            (context as? ComponentActivity)?.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
+        }
         runCatching {
             val service = PlaybackService.instance
             if (service != null) service.playQueue(songs, index)
@@ -237,20 +239,20 @@ private fun ZeinthApp() {
                 NavigationBar(containerColor = Bg) {
                     NavigationBarItem(
                         selected = tab == Tab.HOME,
-                        onClick = { tab = Tab.HOME },
+                        onClick = { tabName = Tab.HOME.name },
                         icon = { Icon(Icons.Filled.Home, contentDescription = s.home) },
                         label = { Text(s.home) },
                     )
                     NavigationBarItem(
                         selected = tab == Tab.SEARCH,
-                        onClick = { tab = Tab.SEARCH },
+                        onClick = { tabName = Tab.SEARCH.name },
                         icon = { Icon(Icons.Filled.Search, contentDescription = s.search) },
                         label = { Text(s.search) },
                     )
                     NavigationBarItem(
                         selected = tab == Tab.COLLECTION,
                         onClick = {
-                            tab = Tab.COLLECTION
+                            tabName = Tab.COLLECTION.name
                             favorites = ZeinthGraph.store.favorites()
                             recent = ZeinthGraph.store.recent()
                         },
