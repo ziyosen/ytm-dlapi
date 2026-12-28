@@ -145,6 +145,7 @@ class PlaybackService : MediaSessionService() {
                     retries = 0
                 }
                 if (current != null && retries < 3) {
+                    ZeinthGraph.repository.invalidate(current.id)
                     retries += 1
                     val attempt = retries
                     scope.launch {

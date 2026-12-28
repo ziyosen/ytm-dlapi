@@ -380,6 +380,10 @@ class MusicRepository(context: Context) {
         return stream
     }
 
+    /** Drop a cached resolve so a retry fetches a fresh stream URL (expired
+     *  googlevideo URLs are a common cause of mid-song player errors). */
+    fun invalidate(songId: String) { resolvedCache.remove(songId) }
+
     suspend fun prewarm() = runCatching { streams.prewarm() }
 
     private fun YTItem.toSongOrNull(): Song? = (this as? SongItem)?.toSong()
