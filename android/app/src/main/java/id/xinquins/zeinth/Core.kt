@@ -17,7 +17,7 @@ import com.metrolist.innertubex.pages.playlistPage
 import com.metrolist.innertubex.pages.SongItem
 import com.metrolist.innertubex.pages.YTItem
 import com.metrolist.innertubex.pages.home
-import com.metrolist.innertubex.pages.lyricsForVideo
+import com.metrolist.innertubex.pages.moreSearchResults
 import com.metrolist.innertubex.pages.searchPage
 import com.metrolist.innertubex.pages.watchQueue
 import io.ktor.client.HttpClient
@@ -107,11 +107,11 @@ data class Strings(
     val home: String, val search: String, val collection: String, val tagline: String,
     val searchHint: String, val searchButton: String, val loading: String, val retry: String,
     val favorites: String, val recent: String, val emptyCollection: String, val queue: String,
-    val nowPlaying: String, val lyrics: String, val noLyrics: String, val mix: String,
-    val radio: String, val language: String, val cached: String, val play: String,
+    val nowPlaying: String, val mix: String,
+    val language: String, val cached: String, val play: String,
     val pause: String, val next: String, val previous: String, val shuffle: String,
     val repeat: String, val favorite: String, val error: String, val madeForYou: String,
-    val startMix: String, val startRadio: String, val close: String,
+    val startMix: String, val close: String,
     val linkHint: String, val playAll: String, val fromLink: String, val songsCount: String,
 )
 
@@ -120,20 +120,20 @@ fun stringsFor(language: AppLanguage): Strings = when (language) {
         "Beranda", "Cari", "Koleksi", "Musik sat-set, langsung dari HP kamu",
         "Cari lagu atau tempel link", "Cari", "Memuat…", "Coba lagi",
         "Favorit", "Terakhir diputar", "Belum ada lagu tersimpan. Ketuk hati pada lagu untuk menyimpannya.",
-        "Antrean", "Sedang diputar", "Lirik", "Lirik tidak tersedia untuk lagu ini.",
-        "Mix", "Radio", "Bahasa", "Cache perangkat aktif", "Putar", "Jeda",
+        "Antrean", "Sedang diputar",
+        "Mix", "Bahasa", "Cache perangkat aktif", "Putar", "Jeda",
         "Berikutnya", "Sebelumnya", "Acak", "Ulangi", "Favorit", "Ada yang gagal",
-        "Buat kamu", "Mulai Mix", "Mulai Radio", "Tutup",
+        "Buat kamu", "Mulai Mix", "Tutup",
         "Tempel link lagu, playlist, album, atau Mix juga bisa", "Putar semua", "Dari link", "lagu",
     )
     AppLanguage.EN -> Strings(
         "Home", "Search", "Collection", "Fast music, straight from your phone",
         "Search songs or paste a link", "Search", "Loading…", "Retry",
         "Favorites", "Recently played", "No saved songs yet. Tap the heart on a song to save it.",
-        "Queue", "Now playing", "Lyrics", "Lyrics are not available for this song.",
-        "Mix", "Radio", "Language", "Device cache on", "Play", "Pause",
+        "Queue", "Now playing",
+        "Mix", "Language", "Device cache on", "Play", "Pause",
         "Next", "Previous", "Shuffle", "Repeat", "Favorite", "Something failed",
-        "Made for you", "Start Mix", "Start Radio", "Close",
+        "Made for you", "Start Mix", "Close",
         "Paste a song, playlist, album, or Mix link too", "Play all", "From link", "songs",
     )
 }
@@ -282,12 +282,22 @@ class MusicRepository(context: Context) {
         return HomeData(page.chips.map { it.title to it.params }, sections)
     }
 
-    suspend fun search(query: String): List<Song> =
-        innerTube.searchPage(query, SearchFilter.SONGS).items
-            .mapNotNull { it.toSongOrNull() }
-            .distinctBy { it.id }
+    suspend fun search(query: String): List<Song> {
+        // Keep YouTube Music's own ranking/order; pull continuation pages so
+        // results match what Bos sees on YouTube instead of a short first page.
+        val page = innerTube.searchPage(query, SearchFilter.SONGS)
+        var songs = page.items.mapNotNull { it.toSongOrNull() }
+        var continuation = page.continuation
+        var guard = 0
+        while (continuation != null && guard++ < 3 && songs.size < 100) {
+            val more = runCatching { innerTube.moreSearchResults(continuation) }.getOrNull() ?: break
+            songs = songs + more.items.mapNotNull { it.toSongOrNull() }
+            continuation = more.continuation
+        }
+        return songs.distinctBy { it.id }
+    }
 
-    /** Mix/Radio: YouTube Music watch queue seeded by one song, like the web Mix. */
+    /** Mix: YouTube Music watch queue seeded by one song, like the web Mix. */
     suspend fun mix(seed: Song): List<Song> {
         val queue = innerTube.watchQueue(videoId = seed.id)
         val songs = queue.items.items.map { it.toSong() }.distinctBy { it.id }
@@ -332,14 +342,18 @@ class MusicRepository(context: Context) {
     private suspend fun playlistOutcome(target: LinkTarget.Playlist): SearchOutcome {
         val isMix = target.playlistId.startsWith("RD")
         if (isMix) {
-            // Mix: watch queue seeded by the video (or the RD list itself).
-            val queue = innerTube.watchQueue(videoId = target.videoId, playlistId = target.playlistId)
+            // Mix link youtube.com/playlist?list=RD<videoId> has no v= param:
+            // the seed video id is the RD suffix. Passing only playlistId
+            // returned a different list than YouTube, so seed explicitly.
+            val seed = target.videoId ?: target.playlistId.removePrefix("RD")
+                .takeIf { it.length == 11 && it.matches(Regex("[A-Za-z0-9_-]{11}")) }
+            val queue = innerTube.watchQueue(videoId = seed, playlistId = target.playlistId)
             val songs = queue.items.items.map { it.toSong() }.distinctBy { it.id }
             if (songs.isEmpty()) throw IllegalStateException("Mix dari link kosong")
             return SearchOutcome(
                 title = "Mix",
                 songs = songs,
-                startIndex = target.videoId?.let { id -> songs.indexOfFirst { it.id == id } }?.coerceAtLeast(0) ?: 0,
+                startIndex = seed?.let { id -> songs.indexOfFirst { it.id == id } }?.coerceAtLeast(0) ?: 0,
                 fromLink = true,
             )
         }
@@ -364,8 +378,6 @@ class MusicRepository(context: Context) {
             fromLink = true,
         )
     }
-
-    suspend fun lyrics(song: Song): String? = innerTube.lyricsForVideo(song.id)?.text
 
     private val resolvedCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, ExtractedStream>>()
 

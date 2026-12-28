@@ -40,11 +40,10 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
-import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Search
@@ -110,11 +109,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val Bg = Color(0xFF0F0F0F)
-private val SurfaceCard = Color(0xFF212121)
-private val Accent = Color(0xFF5EEAD4)
-private val Indigo = Color(0xFF2A2A2A)
-private val Muted = Color(0xFFAAAAAA)
+private val Bg = Color(0xFF0B0B10)
+private val SurfaceCard = Color(0xFF17171F)
+private val Accent = Color(0xFFF5C86B)
+private val Violet = Color(0xFFB388FF)
+private val Indigo = Color(0xFF1E1E28)
+private val Muted = Color(0xFFB8B4C7)
 
 @UnstableApi
 class MainActivity : ComponentActivity() {
@@ -142,22 +142,24 @@ private fun ZeinthTheme(content: @Composable () -> Unit) {
 }
 
 /**
- * Bos's chosen Zeinth Music mark: red disc, white ring + play, mint dot.
- * Drawn in Compose for header/splash so it renders identically on every OEM.
+ * Bos's ZeinthHub Music mark: gold/purple headphones (ZEINTHHUB, double H
+ * intentional). Drawn in Compose for header/splash, calm Prism-like spacing.
  */
 @Composable
 private fun ZeinthLogo(modifier: Modifier = Modifier) {
     Box(
-        modifier.clip(CircleShape).background(
-            Brush.linearGradient(listOf(Color(0xFFFF2D55), Color(0xFFE60023), Color(0xFFB3001B))),
-        ),
+        modifier.clip(RoundedCornerShape(28)).background(Color(0xFF050508)),
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.fillMaxSize(0.88f).border(2.dp, Color.White.copy(alpha = 0.92f), CircleShape))
-        Icon(Icons.Filled.PlayArrow, contentDescription = "Zeinth Music", tint = Color.White, modifier = Modifier.fillMaxSize(0.60f))
+        Icon(
+            Icons.Filled.Headphones,
+            contentDescription = "ZeinthHub Music",
+            tint = Accent,
+            modifier = Modifier.fillMaxSize(0.78f),
+        )
         Box(
-            Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 7.dp)
-                .size(7.dp).clip(CircleShape).background(Accent),
+            Modifier.align(Alignment.CenterEnd).padding(end = 3.dp)
+                .size(6.dp).clip(CircleShape).background(Violet),
         )
     }
 }
@@ -185,8 +187,6 @@ private fun ZeinthApp() {
     var recent by remember { mutableStateOf(ZeinthGraph.store.recent()) }
     var showNowPlaying by remember { mutableStateOf(false) }
     var showQueue by remember { mutableStateOf(false) }
-    var lyrics by remember { mutableStateOf<String?>(null) }
-    var showLyrics by remember { mutableStateOf(false) }
     var selectedChip by remember { mutableStateOf<String?>(null) }
     var homeJob by remember { mutableStateOf<Job?>(null) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
@@ -223,7 +223,7 @@ private fun ZeinthApp() {
         recent = ZeinthGraph.store.recent()
     }
 
-    fun startMix(seed: Song, radio: Boolean = false) {
+    fun startMix(seed: Song) {
         mixJob?.cancel()
         mixJob = scope.launch {
             runCatching { ZeinthGraph.repository.mix(seed) }
@@ -376,15 +376,7 @@ private fun ZeinthApp() {
             onFavorite = {
                 player.current?.let { favorites = ZeinthGraph.store.toggleFavorite(it) }
             },
-            onRadio = { player.current?.let { startMix(it, radio = true) } },
-            onLyrics = {
-                val song = player.current ?: return@NowPlayingScreen
-                lyrics = null
-                showLyrics = true
-                scope.launch {
-                    lyrics = runCatching { ZeinthGraph.repository.lyrics(song) }.getOrNull() ?: s.noLyrics
-                }
-            },
+            onMix = { player.current?.let { startMix(it) } },
         )
     }
 
@@ -410,17 +402,6 @@ private fun ZeinthApp() {
         }
     }
 
-    if (showLyrics) {
-        ModalBottomSheet(onDismissRequest = { showLyrics = false }, containerColor = SurfaceCard) {
-            Text(s.lyrics, fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.padding(20.dp))
-            LazyColumn(Modifier.height(520.dp), contentPadding = PaddingValues(20.dp)) {
-                item {
-                    if (lyrics == null) CircularProgressIndicator(color = Accent)
-                    else Text(lyrics ?: s.noLyrics, lineHeight = 26.sp)
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -430,13 +411,13 @@ private fun SplashScreen(s: Strings) {
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            ZeinthLogo(Modifier.size(132.dp))
+            ZeinthLogo(Modifier.size(150.dp))
             Spacer(Modifier.height(18.dp))
             Text(
                 buildAnnotatedString {
-                    append("Zeinth ")
-                    withStyle(SpanStyle(brush = Brush.horizontalGradient(listOf(Accent, Color(0xFF22D3EE), Color(0xFF9333EA))))) {
-                        append("Music")
+                    append("ZEINTH")
+                    withStyle(SpanStyle(brush = Brush.horizontalGradient(listOf(Accent, Violet)))) {
+                        append("HUB")
                     }
                 },
                 fontWeight = FontWeight.Black,
@@ -447,12 +428,14 @@ private fun SplashScreen(s: Strings) {
                 listOf(8, 16, 24, 16, 10).forEachIndexed { index, height ->
                     Box(
                         Modifier.width(5.dp).height(height.dp).clip(RoundedCornerShape(3.dp))
-                            .background(listOf(Accent, Color(0xFF22D3EE), Color(0xFF6366F1), Color(0xFF9333EA), Accent)[index]),
+                            .background(listOf(Accent, Violet, Accent, Violet, Accent)[index]),
                     )
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Text(s.tagline, color = Muted, fontSize = 14.sp)
+            Text("M U S I C", color = Muted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Text(s.tagline, color = Muted, fontSize = 13.sp)
         }
     }
 }
@@ -468,8 +451,8 @@ private fun Header(s: Strings, language: AppLanguage, onLanguage: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(
                 buildAnnotatedString {
-                    append("Zeinth ")
-                    withStyle(SpanStyle(brush = Brush.horizontalGradient(listOf(Accent, Color(0xFF22D3EE), Color(0xFF9333EA))))) { append("Music") }
+                    append("ZEINTH")
+                    withStyle(SpanStyle(brush = Brush.horizontalGradient(listOf(Accent, Violet)))) { append("HUB") }
                 },
                 fontWeight = FontWeight.Black,
                 fontSize = 22.sp,
@@ -570,7 +553,7 @@ private fun SearchScreen(
             ZeinthLogo(Modifier.size(40.dp))
             Spacer(Modifier.width(12.dp))
             Column {
-                Text("Zeinth Music", fontWeight = FontWeight.Black, fontSize = 20.sp)
+                Text("ZeinthHub Music", fontWeight = FontWeight.Black, fontSize = 20.sp)
                 Text(s.search, color = Muted, fontSize = 13.sp)
             }
         }
@@ -608,8 +591,8 @@ private fun SearchScreen(
                                 Spacer(Modifier.width(6.dp)); Text(s.playAll)
                             }
                             Button(onClick = { onMix(results[outcome.startIndex.coerceIn(results.indices)]) }, shape = RoundedCornerShape(20.dp)) {
-                                Icon(Icons.Filled.Radio, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp)); Text(s.radio)
+                                Icon(Icons.Filled.Headphones, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp)); Text(s.mix)
                             }
                         }
                     }
@@ -687,7 +670,7 @@ private fun SongCard(song: Song, onClick: () -> Unit, onMix: () -> Unit, s: Stri
                 Modifier.heightIn(min = 48.dp).clickable(onClick = onMix).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Filled.Radio, contentDescription = s.startMix, tint = Accent, modifier = Modifier.size(20.dp))
+                Icon(Icons.Filled.Headphones, contentDescription = s.startMix, tint = Accent, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(s.mix, color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
@@ -722,7 +705,7 @@ private fun SongRow(
             Text(song.artist, color = Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         IconButton(onClick = onMix) {
-            Icon(Icons.Filled.Radio, contentDescription = s.startRadio, tint = Muted)
+            Icon(Icons.Filled.Headphones, contentDescription = s.startMix, tint = Muted)
         }
         IconButton(onClick = onFavorite) {
             Icon(
@@ -819,8 +802,7 @@ private fun NowPlayingScreen(
     onRepeat: () -> Unit,
     onQueue: () -> Unit,
     onFavorite: () -> Unit,
-    onRadio: () -> Unit,
-    onLyrics: () -> Unit,
+    onMix: () -> Unit,
 ) {
     val song = player.current ?: return
     Surface(Modifier.fillMaxSize(), color = Bg) {
@@ -896,15 +878,10 @@ private fun NowPlayingScreen(
             }
             Spacer(Modifier.height(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = onRadio, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Filled.Radio, contentDescription = null, modifier = Modifier.size(18.dp))
+                Button(onClick = onMix, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Filled.Headphones, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(s.radio)
-                }
-                Button(onClick = onLyrics, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Filled.Lyrics, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(s.lyrics)
+                    Text(s.mix)
                 }
                 Button(onClick = onQueue, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f)) {
                     Icon(Icons.Filled.QueueMusic, contentDescription = null, modifier = Modifier.size(18.dp))

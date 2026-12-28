@@ -16,6 +16,9 @@ class YouTubeLinkParserTest {
             YouTubeLinkParser.parse("https://www.youtube.com/playlist?list=PL1234567890abcdef"))
         assertEquals(LinkTarget.Playlist("RDdQw4w9WgXcQ", "dQw4w9WgXcQ"),
             YouTubeLinkParser.parse("https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ"))
+        // Bos's Mix link shape: playlist?list=RD<seed> with no v= param.
+        assertEquals(LinkTarget.Playlist("RDJsg6pqgEChY"),
+            YouTubeLinkParser.parse("https://youtube.com/playlist?list=RDJsg6pqgEChY&playnext=1&si=abc"))
     }
     @Test fun albumAndRejects() {
         assertEquals(LinkTarget.Album("MPREb_1234567890"),

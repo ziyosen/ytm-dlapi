@@ -1,7 +1,15 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
-        android:pathData="M54,42 m-29,0 a29,29 0 1,0 58,0 a29,29 0 1,0 -58,0 M49,26 Q49,21 54,23 L72,37 Q77,42 72,47 L54,61 Q49,63 49,58 L49,55 Q49,52 52,50 L62,42 L52,34 Q49,32 49,29 Z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M39,80 h5 v8 h-5 Z M48,76 h5 v12 h-5 Z M57,78 h5 v10 h-5 Z M66,81 h5 v7 h-5 Z" />
+    <!-- ZeinthHub Music: gold/purple headphones, centered in adaptive safe zone -->
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="5" android:strokeLineCap="round"
+        android:pathData="M30,68 L30,52 a24,24 0 0,1 24,-24" />
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="5" android:strokeLineCap="round"
+        android:pathData="M54,28 a24,24 0 0,1 24,24 L78,68" />
+    <path android:fillColor="#FFFFFF" android:pathData="M24,58 h12 a4,4 0 0,1 4,4 v16 a4,4 0 0,1 -4,4 h-12 a6,6 0 0,1 -6,-6 v-12 a6,6 0 0,1 6,-6 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M72,58 h12 a6,6 0 0,1 6,6 v12 a6,6 0 0,1 -6,6 h-12 a4,4 0 0,1 -4,-4 v-16 a4,4 0 0,1 4,-4 Z" />
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="3.5" android:strokeLineCap="round"
+        android:pathData="M12,62 a10,10 0 0,0 0,16" />
+    <path android:fillColor="#00000000" android:strokeColor="#FFFFFF" android:strokeWidth="3.5" android:strokeLineCap="round"
+        android:pathData="M96,62 a10,10 0 0,1 0,16" />
 </vector>

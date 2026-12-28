@@ -25,6 +25,7 @@ import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSessionService
 import com.metrolist.innertubex.extraction.ExtractedStream
 import java.io.File
@@ -176,6 +177,16 @@ class PlaybackService : MediaSessionService() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        // Real media notification: cover/title/artist + prev/play-pause/next
+        // from Media3, instead of the placeholder staying forever.
+        runCatching {
+            val provider = DefaultMediaNotificationProvider.Builder(this)
+                .setChannelId("zeinth-playback")
+                .setChannelName("ZeinthHub Music")
+                .build()
+            provider.setSmallIcon(R.drawable.ic_zeinth_logo)
+            setMediaNotificationProvider(provider)
+        }
         mediaSession = MediaSession.Builder(this, player)
             .setId("zeinth")
             .setSessionActivity(sessionActivity)
@@ -196,7 +207,7 @@ class PlaybackService : MediaSessionService() {
             if (Build.VERSION.SDK_INT >= 26) {
                 val manager = getSystemService(NotificationManager::class.java)
                 manager?.createNotificationChannel(
-                    NotificationChannel("zeinth-playback", "Zeinth Music", NotificationManager.IMPORTANCE_LOW),
+                    NotificationChannel("zeinth-playback", "ZeinthHub Music", NotificationManager.IMPORTANCE_LOW),
                 )
             }
             val openApp = PendingIntent.getActivity(
@@ -209,9 +220,9 @@ class PlaybackService : MediaSessionService() {
                 @Suppress("DEPRECATION") Notification.Builder(this)
             }
             val notification = builder
-                .setContentTitle("Zeinth Music")
-                .setContentText("Memuat lagu…")
-                .setSmallIcon(android.R.drawable.ic_media_play)
+                .setContentTitle("ZeinthHub Music")
+                .setContentText(state.value.current?.let { "${it.title} • ${it.artist}" } ?: "Siap memutar musik")
+                .setSmallIcon(R.drawable.ic_zeinth_logo)
                 .setContentIntent(openApp)
                 .setOngoing(true)
                 .build()
@@ -227,7 +238,9 @@ class PlaybackService : MediaSessionService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        startForegroundPlaceholder()
+        // Only claim foreground before a session exists; re-posting the
+        // placeholder later overwrote Media3's media notification.
+        if (mediaSession == null) startForegroundPlaceholder()
         if (intent?.action == ACTION_PLAY_QUEUE) {
             val songs = runCatching {
                 val array = JSONArray(intent.getStringExtra(EXTRA_QUEUE) ?: "[]")
@@ -263,8 +276,11 @@ class PlaybackService : MediaSessionService() {
                 .setMediaMetadata(
                     MediaMetadata.Builder()
                         .setTitle(song.title)
+                        .setDisplayTitle(song.title)
                         .setArtist(song.artist)
-                        .setArtworkUri(song.thumbnail?.let(Uri::parse))
+                        .setAlbumArtist(song.artist)
+                        .setSubtitle(song.artist)
+                        .setArtworkUri(song.thumbnail?.replace(Regex("=w\\d+-h\\d+"), "=w512-h512")?.let(Uri::parse))
                         .setIsPlayable(true)
                         .build(),
                 )
@@ -281,8 +297,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     fun togglePlayPause() { if (::player.isInitialized) runCatching { if (player.isPlaying) player.pause() else player.play() } }
-    fun next() { if (::player.isInitialized) runCatching { player.seekToNextMediaItem() } }
-    fun previous() { if (::player.isInitialized) runCatching { player.seekToPreviousMediaItem() } }
+    fun next() { if (::player.isInitialized) runCatching { player.seekToNextMediaItem(); publish() } }
+    fun previous() { if (::player.isInitialized) runCatching { if (player.currentPosition > 3_000) player.seekTo(0) else player.seekToPreviousMediaItem(); publish() } }
     fun seekTo(positionMs: Long) { if (::player.isInitialized) runCatching { player.seekTo(positionMs) } }
     fun seekToIndex(index: Int) {
         if (!::player.isInitialized) return
