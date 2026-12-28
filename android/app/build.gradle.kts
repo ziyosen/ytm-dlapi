@@ -159,4 +159,4 @@ androidComponents {
         }
     }
 }
-// Release signing: fixed keystore via Actions secrets.
+// Release signing: fixed JKS keystore via Actions secrets.
