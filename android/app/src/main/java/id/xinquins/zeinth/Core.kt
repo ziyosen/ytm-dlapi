@@ -124,7 +124,7 @@ fun stringsFor(language: AppLanguage): Strings = when (language) {
         "Mix", "Radio", "Bahasa", "Cache perangkat aktif", "Putar", "Jeda",
         "Berikutnya", "Sebelumnya", "Acak", "Ulangi", "Favorit", "Ada yang gagal",
         "Buat kamu", "Mulai Mix", "Mulai Radio", "Tutup",
-        "Tempel link lagu, playlist, album, atau Mix Radio juga bisa", "Putar semua", "Dari link", "lagu",
+        "Tempel link lagu, playlist, album, atau Mix juga bisa", "Putar semua", "Dari link", "lagu",
     )
     AppLanguage.EN -> Strings(
         "Home", "Search", "Collection", "Fast music, straight from your phone",
@@ -134,7 +134,7 @@ fun stringsFor(language: AppLanguage): Strings = when (language) {
         "Mix", "Radio", "Language", "Device cache on", "Play", "Pause",
         "Next", "Previous", "Shuffle", "Repeat", "Favorite", "Something failed",
         "Made for you", "Start Mix", "Start Radio", "Close",
-        "Paste a song, playlist, album, or Mix Radio link too", "Play all", "From link", "songs",
+        "Paste a song, playlist, album, or Mix link too", "Play all", "From link", "songs",
     )
 }
 
@@ -155,7 +155,7 @@ data class SearchOutcome(
 
 /**
  * Parses links Bos pastes into search: watch?v=, youtu.be/, shorts/, live/,
- * playlist?list=, watch?list=RD.. (Mix Radio), browse/MPREb.. (album).
+ * playlist?list=, watch?list=RD.. (Mix), browse/MPREb.. (album).
  * Only YouTube hosts are accepted; anything else stays a normal search.
  */
 object YouTubeLinkParser {
@@ -332,12 +332,12 @@ class MusicRepository(context: Context) {
     private suspend fun playlistOutcome(target: LinkTarget.Playlist): SearchOutcome {
         val isMix = target.playlistId.startsWith("RD")
         if (isMix) {
-            // Mix Radio: watch queue seeded by the video (or the RD list itself).
+            // Mix: watch queue seeded by the video (or the RD list itself).
             val queue = innerTube.watchQueue(videoId = target.videoId, playlistId = target.playlistId)
             val songs = queue.items.items.map { it.toSong() }.distinctBy { it.id }
-            if (songs.isEmpty()) throw IllegalStateException("Mix Radio dari link kosong")
+            if (songs.isEmpty()) throw IllegalStateException("Mix dari link kosong")
             return SearchOutcome(
-                title = "Mix Radio",
+                title = "Mix",
                 songs = songs,
                 startIndex = target.videoId?.let { id -> songs.indexOfFirst { it.id == id } }?.coerceAtLeast(0) ?: 0,
                 fromLink = true,

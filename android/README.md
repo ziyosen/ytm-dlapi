@@ -10,7 +10,7 @@ Aplikasi Android Kotlin native untuk Zeinth Music. Resolver, PO token, dan cache
 - Lirik, antrean, shuffle, repeat, seek
 - Favorit dan terakhir diputar tersimpan lokal
 - Cache audio perangkat 256 MB dan prefetch satu lagu berikutnya
-- Pencarian menerima link lagu tunggal, playlist, album, dan Mix Radio YouTube/YouTube Music
+- Pencarian menerima link lagu tunggal, playlist, album, dan Mix YouTube/YouTube Music
 - Build optimized (R8, bukan debug) agar geser daftar ringan; UI hitam ala YouTube Music dengan aksen Zeinth dan logo baru
 - Background playback, notifikasi, dan kontrol lock-screen lewat Media3
 - Anti-skip: lagu yang gagal dicoba lagi, tidak lompat sendiri
