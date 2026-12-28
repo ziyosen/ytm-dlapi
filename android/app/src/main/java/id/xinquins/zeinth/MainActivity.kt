@@ -86,6 +86,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -142,26 +143,17 @@ private fun ZeinthTheme(content: @Composable () -> Unit) {
 }
 
 /**
- * Bos's ZeinthHub Music mark: gold/purple headphones (ZEINTHHUB, double H
- * intentional). Drawn in Compose for header/splash, calm Prism-like spacing.
+ * Bos's exact ZeinthHub Music logo file (ZEINTHHUB, double H intentional),
+ * decoded byte-for-byte at build time; not redrawn in Compose.
  */
 @Composable
 private fun ZeinthLogo(modifier: Modifier = Modifier) {
-    Box(
-        modifier.clip(RoundedCornerShape(28)).background(Color(0xFF050508)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            Icons.Filled.Headphones,
-            contentDescription = "ZeinthHub Music",
-            tint = Accent,
-            modifier = Modifier.fillMaxSize(0.78f),
-        )
-        Box(
-            Modifier.align(Alignment.CenterEnd).padding(end = 3.dp)
-                .size(6.dp).clip(CircleShape).background(Violet),
-        )
-    }
+    Image(
+        painter = painterResource(R.drawable.zeinthhub_logo),
+        contentDescription = "ZeinthHub Music",
+        modifier = modifier.clip(RoundedCornerShape(28)),
+        contentScale = ContentScale.Crop,
+    )
 }
 
 private enum class Tab { HOME, SEARCH, COLLECTION }
@@ -513,18 +505,8 @@ private fun SplashScreen(s: Strings) {
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            ZeinthLogo(Modifier.size(150.dp))
-            Spacer(Modifier.height(18.dp))
-            Text(
-                buildAnnotatedString {
-                    append("ZEINTH")
-                    withStyle(SpanStyle(brush = Brush.horizontalGradient(listOf(Accent, Violet)))) {
-                        append("HUB")
-                    }
-                },
-                fontWeight = FontWeight.Black,
-                fontSize = 34.sp,
-            )
+            ZeinthLogo(Modifier.size(250.dp))
+            Spacer(Modifier.height(14.dp))
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                 listOf(8, 16, 24, 16, 10).forEachIndexed { index, height ->
@@ -535,8 +517,6 @@ private fun SplashScreen(s: Strings) {
                 }
             }
             Spacer(Modifier.height(10.dp))
-            Text("M U S I C", color = Muted, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
             Text(s.tagline, color = Muted, fontSize = 13.sp)
         }
     }
@@ -820,19 +800,19 @@ private fun SongRow(
 }
 
 @Composable
-private fun Cover(song: Song, modifier: Modifier, radius: Int) {
+private fun Cover(song: Song, modifier: Modifier, radius: Int, px: Int = 320, scale: ContentScale = ContentScale.Crop) {
     val context = LocalContext.current
     Box(modifier.clip(RoundedCornerShape(radius.dp)).background(Indigo), contentAlignment = Alignment.Center) {
         if (song.thumbnail != null) {
             // Ask Google/Coil for a small thumb, not the full-size artwork: scrolling stays light.
-            val url = remember(song.thumbnail) { sizedThumbnail(song.thumbnail, 320) }
+            val url = remember(song.thumbnail, px) { sizedThumbnail(song.thumbnail, px) }
             AsyncImage(
                 model = remember(url) {
-                    ImageRequest.Builder(context).data(url).size(Size(320, 320)).crossfade(false).build()
+                    ImageRequest.Builder(context).data(url).size(Size(px, px)).crossfade(false).build()
                 },
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
-                contentScale = ContentScale.Crop,
+                contentScale = scale,
             )
         } else {
             Icon(Icons.Filled.LibraryMusic, contentDescription = null, tint = Color.White)
@@ -845,9 +825,15 @@ private val HqThumbRegex = Regex("/hqdefault\\.jpg")
 private val MaxResThumbRegex = Regex("/maxresdefault\\.jpg")
 
 private fun sizedThumbnail(url: String, px: Int): String =
-    url.replace(ThumbSizeRegex, "=w$px-h$px")
-        .replace(HqThumbRegex, "/mqdefault.jpg")
-        .replace(MaxResThumbRegex, "/mqdefault.jpg")
+    if (px > 320) {
+        // Now Playing: keep 16:9 video thumbs at 16:9, do not force square.
+        url.replace(ThumbSizeRegex, "=w$px-h${px * 9 / 16}")
+            .replace(Regex("/mqdefault\\.jpg"), "/hqdefault.jpg")
+    } else {
+        url.replace(ThumbSizeRegex, "=w$px-h$px")
+            .replace(HqThumbRegex, "/mqdefault.jpg")
+            .replace(MaxResThumbRegex, "/mqdefault.jpg")
+    }
 
 @UnstableApi
 @Composable
@@ -917,7 +903,17 @@ private fun NowPlayingScreen(
                 IconButton(onClick = onQueue) { Icon(Icons.Filled.QueueMusic, contentDescription = s.queue) }
             }
             Spacer(Modifier.height(18.dp))
-            Cover(song, Modifier.fillMaxWidth().aspectRatio(1f), 16)
+            val isVideoThumb = song.thumbnail?.contains("ytimg.com/vi/") == true ||
+                song.thumbnail?.contains("default.jpg") == true
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                if (isVideoThumb) {
+                    // YouTube video thumbnail is 16:9; showing it square with
+                    // Crop zoomed/cropped Bos's cover. Normal YTM size, calm.
+                    Cover(song, Modifier.fillMaxWidth().aspectRatio(16f / 9f), 16, px = 800, scale = ContentScale.Fit)
+                } else {
+                    Cover(song, Modifier.fillMaxWidth(0.82f).aspectRatio(1f), 16, px = 800, scale = ContentScale.Fit)
+                }
+            }
             Spacer(Modifier.height(24.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
