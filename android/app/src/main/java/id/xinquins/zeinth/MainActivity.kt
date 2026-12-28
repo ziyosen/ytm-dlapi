@@ -90,6 +90,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -114,12 +119,45 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val Bg = Color(0xFF0B0B10)
-private val SurfaceCard = Color(0xFF17171F)
+// Neumorphism Soft UI dark, one theme for the whole app (Bos 2026-12-29):
+// same base colour everywhere, depth from soft light/dark gradients + borders.
+// Rows use gradient+border only (no per-row shadow) so scrolling stays light.
+private val Bg = Color(0xFF14141B)
+private val SurfaceCard = Color(0xFF1B1B24)
 private val Accent = Color(0xFFF5C86B)
 private val Violet = Color(0xFFB388FF)
 private val Indigo = Color(0xFF1E1E28)
 private val Muted = Color(0xFFB8B4C7)
+private val NeuLight = Color(0xFF262633)
+private val NeuDark = Color(0xFF0E0E14)
+private val NeuBorder = Color(0xFF323242)
+
+private fun Modifier.neuRaised(radius: Int = 20): Modifier = this
+    .clip(RoundedCornerShape(radius.dp))
+    .background(Brush.linearGradient(listOf(NeuLight, NeuDark)))
+    .border(1.dp, NeuBorder, RoundedCornerShape(radius.dp))
+
+private fun Modifier.neuInset(radius: Int = 18): Modifier = this
+    .clip(RoundedCornerShape(radius.dp))
+    .background(Brush.linearGradient(listOf(NeuDark, Color(0xFF1D1D28))))
+    .border(1.dp, Color(0xFF2A2A38), RoundedCornerShape(radius.dp))
+
+@Composable
+private fun NeuButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier.heightIn(min = 48.dp).neuRaised(18)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) { content() }
+    }
+}
 
 @UnstableApi
 class MainActivity : ComponentActivity() {
@@ -139,6 +177,8 @@ private fun ZeinthTheme(content: @Composable () -> Unit) {
             primary = Accent,
             background = Bg,
             surface = SurfaceCard,
+            surfaceVariant = Indigo,
+            secondary = Violet,
             onBackground = Color(0xFFF8FAFC),
             onSurface = Color(0xFFF8FAFC),
         ),
@@ -167,6 +207,7 @@ private enum class Tab { HOME, SEARCH, COLLECTION }
 @Composable
 private fun ZeinthApp() {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
     var language by remember { mutableStateOf(ZeinthGraph.store.language) }
     val s = stringsFor(language)
@@ -300,6 +341,10 @@ private fun ZeinthApp() {
         }
     }
 
+    // Keyboard only when Bos taps a field: no autofocus anywhere, and any
+    // retained focus is cleared on tab change / player open so the keyboard
+    // cannot pop up by itself when returning to Cari or Riwayat.
+    LaunchedEffect(tabName, showNowPlaying) { focusManager.clearFocus(force = true) }
     LaunchedEffect(Unit) {
         loadHome()
         delay(750)
@@ -332,18 +377,20 @@ private fun ZeinthApp() {
                         onNext = { PlaybackService.instance?.next() },
                     )
                 }
-                NavigationBar(containerColor = Bg) {
+                NavigationBar(containerColor = Color(0xFF17171F), tonalElevation = 0.dp) {
                     NavigationBarItem(
                         selected = tab == Tab.HOME,
                         onClick = { tabName = Tab.HOME.name },
                         icon = { Icon(Icons.Filled.Home, contentDescription = s.home) },
                         label = { Text(s.home) },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = NeuLight, unselectedIconColor = Muted, unselectedTextColor = Muted),
                     )
                     NavigationBarItem(
                         selected = tab == Tab.SEARCH,
                         onClick = { tabName = Tab.SEARCH.name },
                         icon = { Icon(Icons.Filled.Search, contentDescription = s.search) },
                         label = { Text(s.search) },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = NeuLight, unselectedIconColor = Muted, unselectedTextColor = Muted),
                     )
                     NavigationBarItem(
                         selected = tab == Tab.COLLECTION,
@@ -354,6 +401,7 @@ private fun ZeinthApp() {
                         },
                         icon = { Icon(Icons.Filled.History, contentDescription = s.collection) },
                         label = { Text(s.collection) },
+                        colors = NavigationBarItemDefaults.colors(selectedIconColor = Accent, selectedTextColor = Accent, indicatorColor = NeuLight, unselectedIconColor = Muted, unselectedTextColor = Muted),
                     )
                 }
             }
@@ -427,7 +475,8 @@ private fun ZeinthApp() {
             updateInfo?.let { info ->
                 Card(
                     modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = Indigo),
+                    colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, NeuBorder),
                     shape = RoundedCornerShape(16.dp),
                 ) {
                     Column(Modifier.padding(14.dp)) {
@@ -518,10 +567,11 @@ private fun ZeinthApp() {
             LazyColumn(Modifier.height(520.dp)) {
                 itemsIndexed(player.queue, key = { index, song -> "$index-${song.id}" }, contentType = { _, _ -> "song" }) { index, song ->
                     Row(
-                        Modifier.fillMaxWidth().clickable {
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)
+                            .neuRaised(16).clickable {
                             PlaybackService.instance?.seekToIndex(index)
                             showQueue = false
-                        }.padding(horizontal = 20.dp, vertical = 10.dp),
+                        }.padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("${index + 1}",
@@ -591,12 +641,11 @@ private fun Header(s: Strings, language: AppLanguage, onLanguage: () -> Unit) {
             )
             Text(s.tagline, color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        FilterChip(
-            selected = false,
-            onClick = onLanguage,
-            label = { Text(if (language == AppLanguage.ID) "ID" else "EN") },
-            leadingIcon = { Icon(Icons.Filled.Language, contentDescription = s.language, Modifier.size(18.dp)) },
-        )
+        NeuButton(onClick = onLanguage) {
+            Icon(Icons.Filled.Language, contentDescription = s.language, tint = Accent, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (language == AppLanguage.ID) "ID" else "EN", color = Color.White, fontWeight = FontWeight.Bold)
+        }
     }
 }
 
@@ -629,7 +678,7 @@ private fun HomeScreen(
                 Column(Modifier.padding(20.dp)) {
                     Text(error, color = Color(0xFFFCA5A5))
                     Spacer(Modifier.height(12.dp))
-                    Button(onClick = onRetry) { Text(s.retry) }
+                    NeuButton(onClick = onRetry) { Text(s.retry, color = Accent, fontWeight = FontWeight.Bold) }
                 }
             }
         }
@@ -647,9 +696,9 @@ private fun HomeScreen(
                 ) {
                     Text(title, fontWeight = FontWeight.Bold, fontSize = 22.sp, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    Button(onClick = { onPlay(section.songs, 0) }, shape = RoundedCornerShape(20.dp)) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp)); Text(s.playAll)
+                    NeuButton(onClick = { onPlay(section.songs, 0) }) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Accent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp)); Text(s.playAll, color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -674,6 +723,7 @@ private fun SearchScreen(
     onMix: (Song) -> Unit,
     onFavorite: (Song) -> Unit,
 ) {
+    val focusManager = LocalFocusManager.current
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             ZeinthLogo(Modifier.size(40.dp))
@@ -691,11 +741,16 @@ private fun SearchScreen(
                 placeholder = { Text(s.searchHint) },
                 singleLine = true,
                 shape = RoundedCornerShape(18.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = NeuDark, unfocusedContainerColor = NeuDark,
+                    focusedBorderColor = Accent, unfocusedBorderColor = NeuBorder,
+                    focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                ),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+                keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus(force = true); onSearch() }),
             )
             Spacer(Modifier.width(10.dp))
-            Button(onClick = onSearch, shape = RoundedCornerShape(18.dp)) { Text(s.searchButton) }
+            NeuButton(onClick = { focusManager.clearFocus(force = true); onSearch() }) { Text(s.searchButton, color = Accent, fontWeight = FontWeight.Bold) }
         }
         Text(s.linkHint, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
         if (searching) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp), color = Accent)
@@ -704,7 +759,7 @@ private fun SearchScreen(
         LazyColumn(contentPadding = PaddingValues(vertical = 12.dp)) {
             if (outcome?.fromLink == true && results.isNotEmpty()) {
                 item(key = "link-header", contentType = "header") {
-                    Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).neuRaised(20).padding(16.dp)) {
                         Text(outcome.title ?: s.fromLink, fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
                             listOfNotNull(outcome.subtitle, "${results.size} ${s.songsCount}").joinToString(" • "),
@@ -712,13 +767,13 @@ private fun SearchScreen(
                         )
                         Spacer(Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Button(onClick = { onPlay(results, outcome.startIndex) }, shape = RoundedCornerShape(20.dp)) {
-                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp)); Text(s.playAll)
+                            NeuButton(onClick = { onPlay(results, outcome.startIndex) }) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Accent, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp)); Text(s.playAll, color = Color.White, fontWeight = FontWeight.Bold)
                             }
-                            Button(onClick = { onMix(results[outcome.startIndex.coerceIn(results.indices)]) }, shape = RoundedCornerShape(20.dp)) {
-                                Icon(Icons.Filled.Headphones, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp)); Text(s.mix)
+                            NeuButton(onClick = { onMix(results[outcome.startIndex.coerceIn(results.indices)]) }) {
+                                Icon(Icons.Filled.Headphones, contentDescription = null, tint = Accent, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp)); Text(s.mix, color = Color.White, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -746,7 +801,8 @@ private fun CookieSection(language: AppLanguage) {
     var input by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     var showInput by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+    val focusManager = LocalFocusManager.current
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp).neuRaised(20).padding(16.dp)) {
         Text(if (id) "Cookie YouTube (opsional)" else "YouTube cookie (optional)",
             fontWeight = FontWeight.Bold, fontSize = 17.sp)
         Text(
@@ -763,10 +819,10 @@ private fun CookieSection(language: AppLanguage) {
             },
             color = Accent, fontSize = 13.sp,
         )
-        Button(
-            onClick = { showInput = !showInput },
+        NeuButton(
+            onClick = { showInput = !showInput; if (!showInput) focusManager.clearFocus(force = true) },
             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).heightIn(min = 52.dp),
-        ) { Text(if (id) "Masukkan cookie" else "Enter cookie") }
+        ) { Text(if (id) "Masukkan cookie" else "Enter cookie", color = Accent, fontWeight = FontWeight.Bold) }
         Text(if (id) "Opsional" else "Optional", color = Muted, fontSize = 12.sp,
             modifier = Modifier.padding(bottom = 4.dp))
         if (showInput) {
@@ -777,13 +833,18 @@ private fun CookieSection(language: AppLanguage) {
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = false,
                 maxLines = 3,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = NeuDark, unfocusedContainerColor = NeuDark,
+                    focusedBorderColor = Accent, unfocusedBorderColor = NeuBorder,
+                    focusedTextColor = Color.White, unfocusedTextColor = Color.White,
+                ),
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
             )
             Row {
                 Button(
                     onClick = {
                         if (CookieStore.save(ctx, input)) {
-                            saved = true; input = ""; showInput = false
+                            saved = true; input = ""; showInput = false; focusManager.clearFocus(force = true)
                             message = if (id) "Cookie tersimpan. Tutup-buka aplikasi, lalu coba Mix lagi."
                             else "Cookie saved. Restart the app, then try Mix again."
                         } else {
@@ -842,10 +903,10 @@ private fun CollectionScreen(
         item {
             Text(s.collection, fontWeight = FontWeight.Black, fontSize = 28.sp, modifier = Modifier.padding(20.dp))
             Text("${s.language}: ${if (language == AppLanguage.ID) "Indonesia" else "English"}", color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
-            Button(
+            NeuButton(
                 onClick = onCheckUpdate,
                 enabled = !updateChecking,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp).heightIn(min = 48.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp).heightIn(min = 48.dp),
             ) {
                 Text(
                     when {
@@ -864,12 +925,24 @@ private fun CollectionScreen(
         }
         item {
             Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                FilterChip(selected = !showFavorites, onClick = { showFavorites = false },
-                    label = { Text(s.recent) }, modifier = Modifier.heightIn(min = 48.dp))
-                FilterChip(selected = showFavorites, onClick = { showFavorites = true },
-                    label = { Text(s.favorites) },
-                    leadingIcon = { Icon(Icons.Filled.Favorite, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    modifier = Modifier.heightIn(min = 48.dp))
+                Box(
+                    Modifier.heightIn(min = 48.dp)
+                        .then(if (!showFavorites) Modifier.neuInset(16) else Modifier.neuRaised(16))
+                        .clickable { showFavorites = false }.padding(horizontal = 18.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(s.recent, color = if (!showFavorites) Accent else Color.White, fontWeight = FontWeight.Bold) }
+                Box(
+                    Modifier.heightIn(min = 48.dp)
+                        .then(if (showFavorites) Modifier.neuInset(16) else Modifier.neuRaised(16))
+                        .clickable { showFavorites = true }.padding(horizontal = 18.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Favorite, contentDescription = null, tint = Accent, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(s.favorites, color = if (showFavorites) Accent else Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         }
         if (!showFavorites) {
@@ -926,7 +999,8 @@ private fun SongRow(
     onFavorite: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onPlay).padding(horizontal = 20.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp)
+            .neuRaised(18).clickable(onClick = onPlay).padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Cover(song, Modifier.size(56.dp), 14)
@@ -1000,7 +1074,7 @@ private fun MiniPlayer(
     onToggle: () -> Unit,
     onNext: () -> Unit,
 ) {
-    Surface(color = Color(0xFF212121)) {
+    Surface(color = Color(0xFF1B1B24), shadowElevation = 12.dp) {
         Column {
             val positionMs by PlaybackService.positionMs.collectAsState()
             val progress = if (player.durationMs > 0) positionMs.toFloat() / player.durationMs else 0f
@@ -1053,7 +1127,7 @@ private fun NowPlayingScreen(
         // Weighted spacers share the empty space instead of dumping it all
         // under the controls. No like/comment/save/share buttons.
         Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 72.dp),
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1096,6 +1170,27 @@ private fun NowPlayingScreen(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(formatTime(if (scrub >= 0f) scrub.toLong() else positionMs), color = Muted, fontSize = 12.sp)
                 Text(formatTime(player.durationMs), color = Muted, fontSize = 12.sp)
+            }
+            // Bos: ANTREAN under the start time (left), big touch target.
+            Row(Modifier.fillMaxWidth()) {
+                Box(
+                    Modifier.heightIn(min = 52.dp).neuRaised(16)
+                        .clickable(onClick = onQueue)
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.QueueMusic, contentDescription = null, tint = Accent, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            s.queue.uppercase(),
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp,
+                        )
+                    }
+                }
             }
             player.error?.let { Text(it, color = Color(0xFFFCA5A5), fontSize = 13.sp) }
             Spacer(Modifier.height(10.dp))
@@ -1154,19 +1249,6 @@ private fun NowPlayingScreen(
                 )
             }
             Spacer(Modifier.weight(1.15f))
-            TextButton(
-                onClick = onQueue,
-                modifier = Modifier.heightIn(min = 56.dp),
-                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp),
-            ) {
-                Text(
-                    s.queue.uppercase(),
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.2.sp,
-                )
-            }
         }
     }
 }
