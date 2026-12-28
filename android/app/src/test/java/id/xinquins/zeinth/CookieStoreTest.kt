@@ -41,6 +41,29 @@ class CookieStoreTest {
         assertTrue(www != music)
     }
 
+    @Test fun authorizationHasAllHashes() {
+        val auth = CookieStore.authorization(
+            "SAPISID=a/b; __Secure-1PAPISID=c/d; __Secure-3PAPISID=e/f",
+            "https://www.youtube.com", 1700000000L,
+        )
+        assertNotNull(auth)
+        assertTrue(auth!!.contains("SAPISIDHASH 1700000000_"))
+        assertTrue(auth.contains("SAPISID1PHASH 1700000000_"))
+        assertTrue(auth.contains("SAPISID3PHASH 1700000000_"))
+    }
+
+    @Test fun normalizeStripsNewlinesAndPrefix() {
+        val n = CookieStore.normalize("Cookie: SAPISID=a/b=\n; HSID=x; PREF=f6=40000000&tz=Asia.Jakarta")
+        assertNotNull(n)
+        assertFalse(n!!.contains("\n"))
+        assertTrue(n.contains("SAPISID=a/b="))
+        assertTrue(n.contains("PREF=f6=40000000&tz=Asia.Jakarta"))
+    }
+
+    @Test fun normalizeRejectsNoSapisid() {
+        assertNull(CookieStore.normalize("VISITOR=abc; HSID=x"))
+    }
+
     @Test fun noSapisidNoHash() {
         assertNull(CookieStore.sapisidHash("VISITOR=abc", "https://music.youtube.com", 1L))
     }

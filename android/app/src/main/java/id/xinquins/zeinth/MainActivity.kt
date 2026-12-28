@@ -505,6 +505,7 @@ private fun ZeinthApp() {
                     onCheckUpdate = { checkUpdateManual() },
                     updateChecking = updateChecking,
                     updateMessage = updateMessage,
+                    onCookieChanged = { loadHome() },
                 )
             }
             updateInfo?.let { info ->
@@ -830,14 +831,25 @@ private fun SearchScreen(
 /** Optional manual cookie in Pengaturan: compact open/close card so it
  *  does not eat space; no cookie = fully anonymous. */
 @Composable
-private fun CookieSection(language: AppLanguage) {
+private fun CookieSection(language: AppLanguage, onCookieChanged: () -> Unit = {}) {
     val ctx = LocalContext.current
     val id = language == AppLanguage.ID
     var saved by remember { mutableStateOf(CookieStore.has(ctx)) }
     var input by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     var expanded by rememberSaveable { mutableStateOf(false) }
+    var checking by remember { mutableStateOf(false) }
+    var active by remember { mutableStateOf<Boolean?>(null) }
     val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+    fun verify() {
+        checking = true
+        scope.launch {
+            active = ZeinthGraph.repository.cookieAccountActive()
+            checking = false
+        }
+    }
+    LaunchedEffect(saved) { if (saved) verify() else active = null }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).neuRaised(20).padding(horizontal = 16.dp, vertical = 6.dp)) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp)
@@ -852,6 +864,12 @@ private fun CookieSection(language: AppLanguage) {
                 Text("Cookie YouTube", fontWeight = FontWeight.Bold, fontSize = 17.sp)
                 Text(
                     when {
+                        checking && id -> "Opsional • mengecek akun…"
+                        checking -> "Optional • checking account…"
+                        saved && active == true && id -> "Opsional • cookie aktif, akun terdeteksi ✓"
+                        saved && active == true -> "Optional • cookie active, account detected ✓"
+                        saved && active == false && id -> "Opsional • tersimpan, akun belum terdeteksi"
+                        saved && active == false -> "Optional • saved, account not detected yet"
                         saved && id -> "Opsional • tersimpan di perangkat ini"
                         saved -> "Optional • saved on this device"
                         id -> "Opsional"
@@ -895,9 +913,12 @@ private fun CookieSection(language: AppLanguage) {
                 Button(
                     onClick = {
                         if (CookieStore.save(ctx, input)) {
-                            saved = true; input = ""; expanded = false; focusManager.clearFocus(force = true)
-                            message = if (id) "Cookie tersimpan. Tutup-buka aplikasi, lalu coba Mix lagi."
-                            else "Cookie saved. Restart the app, then try Mix again."
+                            saved = true; input = ""; focusManager.clearFocus(force = true)
+                            // No restart needed: verify account + refresh
+                            // Beranda now so personalization applies at once.
+                            onCookieChanged(); verify()
+                            message = if (id) "Cookie tersimpan, Beranda dimuat ulang. Coba Mix lagi."
+                            else "Cookie saved, Home reloaded. Try Mix again."
                         } else {
                             message = if (id) "Cookie tidak valid, cek tempelannya."
                             else "Invalid cookie, check what you pasted."
@@ -909,7 +930,7 @@ private fun CookieSection(language: AppLanguage) {
                 Spacer(Modifier.width(10.dp))
                 TextButton(
                     onClick = {
-                        CookieStore.clear(ctx); saved = false; input = ""
+                        CookieStore.clear(ctx); saved = false; input = ""; active = null; onCookieChanged()
                         message = if (id) "Cookie dihapus dari HP ini." else "Cookie removed from this phone."
                     },
                     enabled = saved,
@@ -929,6 +950,7 @@ private fun SettingsScreen(
     onCheckUpdate: () -> Unit,
     updateChecking: Boolean,
     updateMessage: String?,
+    onCookieChanged: () -> Unit = {},
 ) {
     var crash by remember { mutableStateOf<String?>(null) }
     val ctx = LocalContext.current
@@ -940,7 +962,7 @@ private fun SettingsScreen(
             Text("${s.language}: ${if (language == AppLanguage.ID) "Indonesia" else "English"}",
                 color = Muted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         }
-        item { CookieSection(language) }
+        item { CookieSection(language, onCookieChanged) }
         item {
             NeuButton(
                 onClick = onCheckUpdate,

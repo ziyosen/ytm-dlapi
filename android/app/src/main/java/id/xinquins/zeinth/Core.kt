@@ -282,9 +282,32 @@ object CookieStore {
 
     fun has(context: Context): Boolean = load(context) != null
 
+    /** Canonical "k=v; k=v" form: pasted cookies may carry newlines or a
+     *  "Cookie:" prefix, and a raw newline in a header value makes OkHttp
+     *  throw on every YouTube request (that surfaced as "Source error").
+     *  Values may contain '=' and '/' (SAPISID does), so split on the
+     *  first '=' of each ';' pair only. */
+    internal fun normalize(raw: String): String? {
+        val cleaned = raw.replace(Regex("(?i)^\\s*cookie\\s*:"), "")
+            .replace('\r', ' ').replace('\n', ' ')
+        val pairs = cleaned.split(';').mapNotNull { part ->
+            val p = part.trim()
+            val i = p.indexOf('=')
+            if (i <= 0) null else p.substring(0, i).trim() to p.substring(i + 1).trim()
+        }.filter { it.first.isNotBlank() && it.second.isNotBlank() }
+            .distinctBy { it.first }
+        if (pairs.none { it.first == "SAPISID" || it.first == "__Secure-3PAPISID" }) return null
+        return pairs.joinToString("; ") { "${it.first}=${it.second}" }
+    }
+
+    internal fun parse(cookie: String): Map<String, String> =
+        cookie.split(';').mapNotNull { part ->
+            val p = part.trim(); val i = p.indexOf('=')
+            if (i <= 0) null else p.substring(0, i).trim() to p.substring(i + 1).trim()
+        }.toMap()
+
     fun save(context: Context, raw: String): Boolean = runCatching {
-        val cookie = raw.trim().removePrefix("Cookie:").trim()
-        if (cookie.isBlank() || !cookie.contains('=')) return false
+        val cookie = normalize(raw) ?: return false
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val body = cipher.doFinal(cookie.toByteArray(Charsets.UTF_8))
@@ -327,20 +350,29 @@ object CookieStore {
         return gen.generateKey()
     }
 
-    internal fun sapisidHash(cookie: String, origin: String, nowSeconds: Long): String? {
-        val sapisid = cookie.split(';').map { it.trim() }.firstNotNullOfOrNull { part ->
-            val i = part.indexOf('=')
-            if (i <= 0) null else part.substring(0, i) to part.substring(i + 1)
-        }?.takeIf { it.first in setOf("SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID") }?.second
-            ?: cookie.split(';').map { it.trim() }.firstNotNullOfOrNull { part ->
-                val i = part.indexOf('=')
-                if (i > 0 && part.substring(0, i) in setOf("SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID"))
-                    part.substring(i + 1) else null
-            } ?: return null
+    private fun hash(value: String, origin: String, nowSeconds: Long): String {
         val digest = MessageDigest.getInstance("SHA-1")
-            .digest("$nowSeconds $sapisid $origin".toByteArray(Charsets.UTF_8))
+            .digest("$nowSeconds $value $origin".toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        return "SAPISIDHASH ${nowSeconds}_$digest"
+        return "${nowSeconds}_$digest"
+    }
+
+    internal fun sapisidHash(cookie: String, origin: String, nowSeconds: Long): String? {
+        val map = parse(cookie)
+        val sapisid = map["SAPISID"] ?: map["__Secure-3PAPISID"] ?: return null
+        return "SAPISIDHASH " + hash(sapisid, origin, nowSeconds)
+    }
+
+    /** Full Authorization like a real browser/ytmusicapi: SAPISIDHASH plus
+     *  the 1P/3P variants. Sending only SAPISIDHASH left www.youtube.com
+     *  treating the request as anonymous, so Mix stayed generic. */
+    internal fun authorization(cookie: String, origin: String, nowSeconds: Long): String? {
+        val map = parse(cookie)
+        val parts = mutableListOf<String>()
+        map["SAPISID"]?.let { parts += "SAPISIDHASH " + hash(it, origin, nowSeconds) }
+        map["__Secure-1PAPISID"]?.let { parts += "SAPISID1PHASH " + hash(it, origin, nowSeconds) }
+        map["__Secure-3PAPISID"]?.let { parts += "SAPISID3PHASH " + hash(it, origin, nowSeconds) }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" ")
     }
 
     internal fun isYouTubeHost(host: String): Boolean =
@@ -358,7 +390,13 @@ object CookieStore {
         return OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
             val request = chain.request()
             val cookie = load(app)
-            if (cookie == null || !isYouTubeHost(request.url.host)) {
+            // Never attach the cookie to the player endpoint: the resolver
+            // uses non-WEB clients there, and cookie+SAPISIDHASH on those
+            // requests broke playback ("Source error") after Bos saved a
+            // cookie. Cookie is for Beranda/search/Mix personalization;
+            // stream resolve stays anonymous, googlevideo gets no cookie.
+            val isPlayer = request.url.encodedPath.contains("/youtubei/v1/player")
+            if (cookie == null || isPlayer || !isYouTubeHost(request.url.host)) {
                 chain.proceed(request)
             } else {
                 val origin = originForHost(request.url.host)
@@ -366,7 +404,9 @@ object CookieStore {
                     .header("Cookie", cookie)
                     .header("Origin", origin)
                     .header("X-Origin", origin)
-                sapisidHash(cookie, origin, System.currentTimeMillis() / 1000)?.let {
+                    .header("Referer", "$origin/")
+                    .header("X-Goog-AuthUser", "0")
+                authorization(cookie, origin, System.currentTimeMillis() / 1000)?.let {
                     builder.header("Authorization", it)
                 }
                 chain.proceed(builder.build())
@@ -396,15 +436,35 @@ class MusicRepository(context: Context) {
     private val innerTube = InnerTube(httpClient = httpClient)
     // InnerTubeX v0.14.0 (the latest release) exposes InnerTubeExtractor;
     // YouTubeStreams/WebViewTokenProvider only exist on its unreleased main.
-    private val streams = run {
-        val configStore = RemotePlayerConfigStore(httpClient, PlayerConfigRepository.disabled())
-        val cipher = YouTubeCipherService(httpClient, configStore)
-        InnerTubeExtractor(
-            YtConfigParserImpl(httpClient, innerTube, configStore, cipherService = cipher),
+    private fun extractor(client: HttpClient): InnerTubeExtractor {
+        val tube = InnerTube(httpClient = client)
+        val configStore = RemotePlayerConfigStore(client, PlayerConfigRepository.disabled())
+        val cipher = YouTubeCipherService(client, configStore)
+        return InnerTubeExtractor(
+            YtConfigParserImpl(client, tube, configStore, cipherService = cipher),
             cipher,
-            innerTube,
+            tube,
         )
     }
+    private val streams = extractor(httpClient)
+    // Fully anonymous twin: if anything cookie-related ever breaks a
+    // resolve, playback falls back here instead of failing the song.
+    private val anonStreams by lazy { extractor(HttpClient(OkHttp)) }
+    private val appContext = context.applicationContext
+
+    fun hasCookie(): Boolean = CookieStore.has(appContext)
+
+    /** Safe account check: asks YouTube Music's own page whether the
+     *  saved cookie is logged in. Reads only the LOGGED_IN flag, never
+     *  logs or returns any cookie/account value. */
+    suspend fun cookieAccountActive(): Boolean = runCatching {
+        if (!hasCookie()) return false
+        val page = httpClient.get("https://music.youtube.com/") {
+            header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+            header("Accept-Language", "id-ID")
+        }.bodyAsText()
+        Regex("\"LOGGED_IN\"\\s*:\\s*true").containsMatchIn(page)
+    }.getOrDefault(false)
 
     suspend fun home(params: String? = null): HomeData {
         val page = innerTube.home(params)
@@ -538,7 +598,11 @@ class MusicRepository(context: Context) {
         }.bodyAsText()
         val key = Regex("\"INNERTUBE_API_KEY\":\"([^\"]+)\"").find(page)?.groupValues?.get(1)
             ?: throw IllegalStateException("Kunci YouTube tidak ditemukan")
-        val visitor = Regex("\"VISITOR_DATA\":\"([^\"]+)\"").find(page)?.groupValues?.get(1)
+        // With a cookie the request is authenticated; carrying the page's
+        // visitorData alongside made YouTube treat Mix as a generic
+        // visitor session. Authenticated Innertube sends no visitorData.
+        val visitor = if (hasCookie()) null else
+            Regex("\"VISITOR_DATA\":\"([^\"]+)\"").find(page)?.groupValues?.get(1)
         val body = JSONObject()
             .put("context", JSONObject().put("client", JSONObject()
                 .put("clientName", "WEB").put("clientVersion", "2.20241202.01.00")
@@ -587,7 +651,8 @@ class MusicRepository(context: Context) {
         }.bodyAsText()
         val key = Regex("\"INNERTUBE_API_KEY\":\"([^\"]+)\"").find(page)?.groupValues?.get(1)
             ?: throw IllegalStateException("Kunci YouTube tidak ditemukan")
-        val visitor = Regex("\"VISITOR_DATA\":\"([^\"]+)\"").find(page)?.groupValues?.get(1)
+        val visitor = if (hasCookie()) null else
+            Regex("\"VISITOR_DATA\":\"([^\"]+)\"").find(page)?.groupValues?.get(1)
         return key to visitor
     }
 
@@ -658,7 +723,9 @@ class MusicRepository(context: Context) {
         resolvedCache[songId]?.let { (at, stream) ->
             if (System.currentTimeMillis() - at < 30 * 60_000L) return stream
         }
-        val stream = streams.extract(songId, ContentHints(wantVideo = false, sabrFirst = false))
+        val hints = ContentHints(wantVideo = false, sabrFirst = false)
+        val stream = runCatching { streams.extract(songId, hints) }.getOrNull()
+            ?: runCatching { anonStreams.extract(songId, hints) }.getOrNull()
             ?: throw IllegalStateException("No playable stream for $songId")
         if (resolvedCache.size > 64) resolvedCache.clear()
         resolvedCache[songId] = System.currentTimeMillis() to stream

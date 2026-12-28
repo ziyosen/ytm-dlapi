@@ -168,7 +168,9 @@ class PlaybackService : MediaSessionService() {
                     state.value = state.value.copy(
                         isPlaying = false,
                         isBuffering = false,
-                        error = error.message ?: error.errorCodeName,
+                        // Never show raw ExoPlayer text ("Source error")
+                        // to Bos/users; plain Indonesian instead.
+                        error = "Lagu gagal diputar. Coba lagi ya.",
                     )
                 }
             }
