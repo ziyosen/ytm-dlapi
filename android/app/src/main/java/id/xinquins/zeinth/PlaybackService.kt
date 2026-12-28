@@ -305,8 +305,49 @@ class PlaybackService : MediaSessionService() {
     }
 
     fun togglePlayPause() { if (::player.isInitialized) runCatching { if (player.isPlaying) player.pause() else player.play() } }
-    fun next() { if (::player.isInitialized) runCatching { player.seekToNextMediaItem(); publish() } }
-    fun previous() { if (::player.isInitialized) runCatching { if (player.currentPosition > 3_000) player.seekTo(0) else player.seekToPreviousMediaItem(); publish() } }
+    fun next() {
+        if (!::player.isInitialized) return
+        runCatching {
+            if (player.shuffleModeEnabled) {
+                player.seekToNextMediaItem()
+            } else {
+                // One tap must change song even when Mix/search queues contain
+                // the same song consecutively (seed repeated as next item).
+                val target = QueueNavigation.nextIndex(
+                    state.value.queue.map { it.id },
+                    player.currentMediaItemIndex,
+                    player.repeatMode == Player.REPEAT_MODE_ALL,
+                )
+                if (target != null) {
+                    state.value = state.value.copy(index = target, error = null)
+                    player.seekTo(target, 0)
+                }
+            }
+            player.play()
+            publish()
+        }
+    }
+    fun previous() {
+        if (!::player.isInitialized) return
+        runCatching {
+            if (player.currentPosition > 3_000) {
+                player.seekTo(0)
+            } else if (player.shuffleModeEnabled) {
+                player.seekToPreviousMediaItem()
+            } else {
+                val target = QueueNavigation.previousIndex(
+                    state.value.queue.map { it.id },
+                    player.currentMediaItemIndex,
+                    player.repeatMode == Player.REPEAT_MODE_ALL,
+                )
+                if (target != null) {
+                    state.value = state.value.copy(index = target, error = null)
+                    player.seekTo(target, 0)
+                }
+            }
+            publish()
+        }
+    }
     fun seekTo(positionMs: Long) { if (::player.isInitialized) runCatching { player.seekTo(positionMs) } }
     fun seekToIndex(index: Int) {
         if (!::player.isInitialized) return
@@ -396,5 +437,23 @@ class PlaybackService : MediaSessionService() {
                 .putExtra(EXTRA_QUEUE, array.toString())
                 .putExtra(EXTRA_INDEX, index)
         }
+    }
+}
+
+internal object QueueNavigation {
+    fun nextIndex(ids: List<String>, current: Int, repeatAll: Boolean): Int? {
+        if (ids.isEmpty() || current !in ids.indices) return null
+        val currentId = ids[current]
+        for (i in current + 1 until ids.size) if (ids[i] != currentId) return i
+        if (repeatAll) for (i in 0 until current) if (ids[i] != currentId) return i
+        return null
+    }
+
+    fun previousIndex(ids: List<String>, current: Int, repeatAll: Boolean): Int? {
+        if (ids.isEmpty() || current !in ids.indices) return null
+        val currentId = ids[current]
+        for (i in current - 1 downTo 0) if (ids[i] != currentId) return i
+        if (repeatAll) for (i in ids.lastIndex downTo current + 1) if (ids[i] != currentId) return i
+        return null
     }
 }
