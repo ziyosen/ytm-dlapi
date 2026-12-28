@@ -43,7 +43,27 @@ jobs:
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37.1" "build-tools;36.0.0"
 
+      - name: Decode release keystore from secrets
+        shell: bash
+        env:
+          ZEINTH_KEYSTORE_BASE64: ${{ secrets.ZEINTH_KEYSTORE_BASE64 }}
+          ZEINTH_KEYSTORE_PASSWORD: ${{ secrets.ZEINTH_KEYSTORE_PASSWORD }}
+          ZEINTH_KEY_PASSWORD: ${{ secrets.ZEINTH_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$ZEINTH_KEYSTORE_BASE64"
+          test -n "$ZEINTH_KEYSTORE_PASSWORD"
+          test -n "$ZEINTH_KEY_PASSWORD"
+          umask 077
+          printf '%s' "$ZEINTH_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/zeinth-release.jks"
+          test -s "$RUNNER_TEMP/zeinth-release.jks"
+
       - name: Test and build optimized APKs
+        env:
+          ZEINTH_KEYSTORE_PATH: ${{ runner.temp }}/zeinth-release.jks
+          ZEINTH_KEYSTORE_PASSWORD: ${{ secrets.ZEINTH_KEYSTORE_PASSWORD }}
+          ZEINTH_KEY_ALIAS: zeinth
+          ZEINTH_KEY_PASSWORD: ${{ secrets.ZEINTH_KEY_PASSWORD }}
         run: gradle -p android :app:testDebugUnitTest :app:assembleRelease --stacktrace --no-daemon
 
       - name: Prepare armv7a and universal APKs
@@ -57,7 +77,7 @@ jobs:
           ls -lh dist
           sha256sum dist/*.apk | tee dist/SHA256SUMS.txt
           {
-            echo "Zeinth Music Android v0.2.0 (optimized, debug-key signed test build)"
+            echo "Zeinth Music Android v0.2.0 (optimized, release-key signed)"
             echo
             echo "Bahasa / Language: Indonesia + English"
             echo "Baru / New: jauh lebih ringan (build optimized R8), pencarian menerima link lagu/playlist/album/Mix Radio, UI hitam ala YouTube Music dengan aksen Zeinth, logo baru. Fitur / Features: Beranda/Home, Cari/Search + link, Koleksi/Collection, Mix, Radio, lirik/lyrics, antrean/queue, cache perangkat/device cache, background playback."
@@ -69,8 +89,8 @@ jobs:
             for f in dist/*.apk; do echo "- $(basename "$f"): $(stat -c%s "$f") bytes"; done
             cat dist/SHA256SUMS.txt
             echo
-            echo "Catatan: APK optimized untuk tes Bos, ditandatangani kunci debug, belum kunci rilis."
-            echo "Note: optimized APK for testing, debug-key signed, not a release key yet."
+            echo "Catatan: APK ditandatangani kunci rilis tetap Zeinth Music."
+            echo "Note: signed with the fixed Zeinth Music release key."
           } > dist/RELEASE-NOTES.md
 
       - name: Verify APK ABIs
@@ -84,6 +104,15 @@ jobs:
           ! unzip -l dist/zeinth-music-0.2.0-arm64-v8a.apk | grep -q 'lib/armeabi-v7a/'
           unzip -l dist/zeinth-music-0.2.0-universal.apk | grep -q 'lib/armeabi-v7a/'
           unzip -l dist/zeinth-music-0.2.0-universal.apk | grep -q 'lib/arm64-v8a/'
+
+      - name: Verify APK signatures match
+        shell: bash
+        run: |
+          set -euo pipefail
+          APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner -type f | sort | tail -1)"
+          for apk in dist/*.apk; do "$APKSIGNER" verify --print-certs "$apk" | grep -E 'Signer #1 certificate SHA-256 digest'; done | sort -u > /tmp/sigs.txt
+          cat /tmp/sigs.txt
+          test "$(wc -l < /tmp/sigs.txt)" -eq 1
 
       - uses: actions/upload-artifact@v7
         with:
