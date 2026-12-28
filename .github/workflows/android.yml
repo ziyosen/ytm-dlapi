@@ -1,0 +1,93 @@
+name: Zeinth Android
+
+on:
+  push:
+    branches: [zeinth-android, main]
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zeinth-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.6.0"
+
+      - name: Install Android SDK 37.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | head -1)"
+          fi
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37.1" "build-tools;36.0.0"
+
+      - name: Build debug APKs
+        run: gradle -p android :app:assembleDebug --stacktrace --no-daemon
+
+      - name: Prepare armv7a and universal APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp android/app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk dist/zeinth-music-0.1.0-armeabi-v7a.apk
+          cp android/app/build/outputs/apk/debug/app-universal-debug.apk dist/zeinth-music-0.1.0-universal.apk
+          ls -lh dist
+          sha256sum dist/*.apk | tee dist/SHA256SUMS.txt
+          {
+            echo "Zeinth Music Android v0.1.0 (debug-signed test build)"
+            echo
+            echo "Bahasa / Language: Indonesia + English"
+            echo "Fitur / Features: Beranda/Home, Cari/Search, Koleksi/Collection, Mix, Radio, lirik/lyrics, antrean/queue, cache perangkat/device cache, background playback."
+            echo
+            echo "Pilih zeinth-music-0.1.0-armeabi-v7a.apk untuk HP ARM 32-bit."
+            echo "Choose zeinth-music-0.1.0-universal.apk if unsure."
+            echo
+            echo "Ukuran dan SHA-256 / Size and SHA-256:"
+            for f in dist/*.apk; do echo "- $(basename "$f"): $(stat -c%s "$f") bytes"; done
+            cat dist/SHA256SUMS.txt
+            echo
+            echo "Catatan: APK debug untuk tes Bos, belum ditandatangani kunci rilis."
+            echo "Note: debug-signed APK for testing, not signed with a release key yet."
+          } > dist/RELEASE-NOTES.md
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: zeinth-android-apks
+          path: dist/
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: zeinth-android-v0.1.0-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Zeinth Music Android v0.1.0 build ${{ github.run_number }}
+          body_path: dist/RELEASE-NOTES.md
+          prerelease: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/zeinth-music-0.1.0-armeabi-v7a.apk
+            dist/zeinth-music-0.1.0-universal.apk
+            dist/SHA256SUMS.txt
