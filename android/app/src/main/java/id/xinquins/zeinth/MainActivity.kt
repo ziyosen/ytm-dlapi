@@ -189,6 +189,8 @@ private fun ZeinthApp() {
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var updateProgress by remember { mutableStateOf<Int?>(null) }
     var updateError by remember { mutableStateOf<String?>(null) }
+    var updateChecking by remember { mutableStateOf(false) }
+    var updateMessage by remember { mutableStateOf<String?>(null) }
 
     fun loadHome(params: String? = null) {
         homeJob?.cancel()
@@ -261,6 +263,36 @@ private fun ZeinthApp() {
                     "Update gagal diunduh/diverifikasi. Coba lagi nanti."
                 else
                     "Update download/verification failed. Try again later."
+            }
+        }
+    }
+
+    fun checkUpdateManual() {
+        if (updateChecking) return
+        updateChecking = true
+        updateMessage = null
+        updateError = null
+        // Manual check always overrides an earlier "Nanti" dismissal.
+        context.getSharedPreferences("zeinth-update", 0).edit().remove("dismissedTag").apply()
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { UpdateChecker.check(context) }
+            }
+            updateChecking = false
+            result.onSuccess { found ->
+                if (found != null) {
+                    updateInfo = found
+                } else {
+                    updateMessage = if (language == AppLanguage.ID)
+                        "Sudah versi terbaru."
+                    else
+                        "You are on the latest version."
+                }
+            }.onFailure {
+                updateMessage = if (language == AppLanguage.ID)
+                    "Gagal cek update. Coba lagi nanti."
+                else
+                    "Update check failed. Try again later."
             }
         }
     }
@@ -384,6 +416,9 @@ private fun ZeinthApp() {
                     onPlay = { songs, index -> play(songs, index) },
                     onMix = { startMix(it) },
                     onFavorite = { favorites = ZeinthGraph.store.toggleFavorite(it) },
+                    onCheckUpdate = { checkUpdateManual() },
+                    updateChecking = updateChecking,
+                    updateMessage = updateMessage,
                 )
             }
             updateInfo?.let { info ->
@@ -702,6 +737,9 @@ private fun CollectionScreen(
     onPlay: (List<Song>, Int) -> Unit,
     onMix: (Song) -> Unit,
     onFavorite: (Song) -> Unit,
+    onCheckUpdate: () -> Unit,
+    updateChecking: Boolean,
+    updateMessage: String?,
 ) {
     val favoriteIds = remember(favorites) { favorites.mapTo(HashSet()) { it.id } }
     var crash by remember { mutableStateOf<String?>(null) }
@@ -712,6 +750,23 @@ private fun CollectionScreen(
         item {
             Text(s.collection, fontWeight = FontWeight.Black, fontSize = 28.sp, modifier = Modifier.padding(20.dp))
             Text("${s.language}: ${if (language == AppLanguage.ID) "Indonesia" else "English"}", color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
+            Button(
+                onClick = onCheckUpdate,
+                enabled = !updateChecking,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp).heightIn(min = 48.dp),
+            ) {
+                Text(
+                    when {
+                        updateChecking && language == AppLanguage.ID -> "Mengecek update..."
+                        updateChecking -> "Checking for updates..."
+                        language == AppLanguage.ID -> "Cek update"
+                        else -> "Check for updates"
+                    },
+                )
+            }
+            updateMessage?.let {
+                Text(it, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp))
+            }
             crash?.let { Text(it.take(4000), color = Color(0xFFFCA5A5), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
         }
         if (favorites.isEmpty() && recent.isEmpty()) {
