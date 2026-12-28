@@ -90,34 +90,27 @@ dependencies {
 }
 
 // Bos's exact logo JPG is stored base64 (connector pushes UTF-8 only) and
-// decoded byte-for-byte here; build fails if SHA-256 differs from Bos's file.
-// AGP 9 disallows Provider instances in sourceSets, so use Variant API
-// addGeneratedSourceDirectory for the generated res directory.
-abstract class DecodeZeinthLogoTask : org.gradle.api.DefaultTask() {
-    @get:org.gradle.api.tasks.InputFile
-    abstract val input: org.gradle.api.file.RegularFileProperty
-    @get:org.gradle.api.tasks.OutputDirectory
-    abstract val outputDir: org.gradle.api.file.DirectoryProperty
-    @org.gradle.api.tasks.TaskAction
-    fun run() {
-        val bytes = java.util.Base64.getMimeDecoder().decode(input.get().asFile.readText())
+// decoded byte-for-byte into res before build; fails if SHA-256 differs.
+val decodeZeinthLogo by tasks.registering {
+    val b64 = layout.projectDirectory.file("src/main/assets/zeinthhub-logo.jpg.b64")
+    val outFile = layout.projectDirectory.file("src/main/res/drawable-nodpi/zeinthhub_logo.jpg")
+    inputs.file(b64)
+    outputs.file(outFile)
+    doLast {
+        val bytes = java.util.Base64.getMimeDecoder().decode(b64.asFile.readText())
         val sha = java.security.MessageDigest.getInstance("SHA-256")
             .digest(bytes).joinToString("") { "%02x".format(it) }
         check(sha == "09b0f7855237494a00fb1eae96ff83321da368061c5dcc77c3322a58f1f8c86f") {
             "Logo Bos hash mismatch: $sha"
         }
-        val f = outputDir.get().file("drawable-nodpi/zeinthhub_logo.jpg").asFile
+        val f = outFile.asFile
         f.parentFile.mkdirs()
         f.writeBytes(bytes)
     }
 }
-val decodeZeinthLogo by tasks.registering(DecodeZeinthLogoTask::class) {
-    input.set(layout.projectDirectory.file("src/main/assets/zeinthhub-logo.jpg.b64"))
-    outputDir.set(layout.buildDirectory.dir("generated/zeinthLogoRes"))
-}
+tasks.named("preBuild") { dependsOn(decodeZeinthLogo) }
 androidComponents {
     onVariants { variant ->
-        variant.sources.res?.addGeneratedSourceDirectory(decodeZeinthLogo) { it.outputDir }
         // Per-ABI versionCode (Bitrise/Google pattern): base*1000 + ABI rank.
         // Universal lowest, specific ABI higher, so switching universal ->
         // arm64-v8a/armeabi-v7a (incl. in-app update) is never a downgrade;
