@@ -43,34 +43,47 @@ jobs:
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platform-tools" "platforms;android-37.1" "build-tools;36.0.0"
 
-      - name: Build debug APKs
-        run: gradle -p android :app:assembleDebug --stacktrace --no-daemon
+      - name: Test and build optimized APKs
+        run: gradle -p android :app:testDebugUnitTest :app:assembleRelease --stacktrace --no-daemon
 
       - name: Prepare armv7a and universal APKs
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk dist/zeinth-music-0.1.0-armeabi-v7a.apk
-          cp android/app/build/outputs/apk/debug/app-universal-debug.apk dist/zeinth-music-0.1.0-universal.apk
+          cp android/app/build/outputs/apk/release/app-armeabi-v7a-release.apk dist/zeinth-music-0.2.0-armeabi-v7a.apk
+          cp android/app/build/outputs/apk/release/app-arm64-v8a-release.apk dist/zeinth-music-0.2.0-arm64-v8a.apk
+          cp android/app/build/outputs/apk/release/app-universal-release.apk dist/zeinth-music-0.2.0-universal.apk
           ls -lh dist
           sha256sum dist/*.apk | tee dist/SHA256SUMS.txt
           {
-            echo "Zeinth Music Android v0.1.0 (debug-signed test build)"
+            echo "Zeinth Music Android v0.2.0 (optimized, debug-key signed test build)"
             echo
             echo "Bahasa / Language: Indonesia + English"
-            echo "Fitur / Features: Beranda/Home, Cari/Search, Koleksi/Collection, Mix, Radio, lirik/lyrics, antrean/queue, cache perangkat/device cache, background playback."
+            echo "Baru / New: jauh lebih ringan (build optimized R8), pencarian menerima link lagu/playlist/album/Mix Radio, UI hitam ala YouTube Music dengan aksen Zeinth, logo baru. Fitur / Features: Beranda/Home, Cari/Search + link, Koleksi/Collection, Mix, Radio, lirik/lyrics, antrean/queue, cache perangkat/device cache, background playback."
             echo
-            echo "Pilih zeinth-music-0.1.0-armeabi-v7a.apk untuk HP ARM 32-bit."
-            echo "Choose zeinth-music-0.1.0-universal.apk if unsure."
+            echo "Pilih zeinth-music-0.2.0-armeabi-v7a.apk untuk HP ARM 32-bit, zeinth-music-0.2.0-arm64-v8a.apk untuk HP ARM 64-bit."
+            echo "Choose zeinth-music-0.2.0-universal.apk if unsure."
             echo
             echo "Ukuran dan SHA-256 / Size and SHA-256:"
             for f in dist/*.apk; do echo "- $(basename "$f"): $(stat -c%s "$f") bytes"; done
             cat dist/SHA256SUMS.txt
             echo
-            echo "Catatan: APK debug untuk tes Bos, belum ditandatangani kunci rilis."
-            echo "Note: debug-signed APK for testing, not signed with a release key yet."
+            echo "Catatan: APK optimized untuk tes Bos, ditandatangani kunci debug, belum kunci rilis."
+            echo "Note: optimized APK for testing, debug-key signed, not a release key yet."
           } > dist/RELEASE-NOTES.md
+
+      - name: Verify APK ABIs
+        shell: bash
+        run: |
+          set -euo pipefail
+          for apk in dist/*.apk; do echo "== $apk"; unzip -l "$apk" | grep -E 'lib/[^/]+/' | sed -E 's#.*lib/([^/]+)/.*#\1#' | sort -u || true; done
+          unzip -l dist/zeinth-music-0.2.0-armeabi-v7a.apk | grep -q 'lib/armeabi-v7a/'
+          ! unzip -l dist/zeinth-music-0.2.0-armeabi-v7a.apk | grep -q 'lib/arm64-v8a/'
+          unzip -l dist/zeinth-music-0.2.0-arm64-v8a.apk | grep -q 'lib/arm64-v8a/'
+          ! unzip -l dist/zeinth-music-0.2.0-arm64-v8a.apk | grep -q 'lib/armeabi-v7a/'
+          unzip -l dist/zeinth-music-0.2.0-universal.apk | grep -q 'lib/armeabi-v7a/'
+          unzip -l dist/zeinth-music-0.2.0-universal.apk | grep -q 'lib/arm64-v8a/'
 
       - uses: actions/upload-artifact@v7
         with:
@@ -81,13 +94,14 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: zeinth-android-v0.1.0-${{ github.run_number }}
+          tag_name: zeinth-android-v0.2.0-${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          name: Zeinth Music Android v0.1.0 build ${{ github.run_number }}
+          name: Zeinth Music Android v0.2.0 build ${{ github.run_number }}
           body_path: dist/RELEASE-NOTES.md
           prerelease: true
           fail_on_unmatched_files: true
           files: |
-            dist/zeinth-music-0.1.0-armeabi-v7a.apk
-            dist/zeinth-music-0.1.0-universal.apk
+            dist/zeinth-music-0.2.0-armeabi-v7a.apk
+            dist/zeinth-music-0.2.0-arm64-v8a.apk
+            dist/zeinth-music-0.2.0-universal.apk
             dist/SHA256SUMS.txt
