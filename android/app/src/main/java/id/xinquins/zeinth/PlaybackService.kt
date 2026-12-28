@@ -105,6 +105,9 @@ class PlaybackService : MediaSessionService() {
             if (playable.sabrBootstrap != null || playable.audioUrl.startsWith("sabr://")) {
                 throw IOException("SABR-only stream is not supported in Zeinth Android v1 yet")
             }
+            if (!playable.audioUrl.startsWith("https://")) {
+                throw IOException("Refusing non-HTTPS stream")
+            }
             spec.buildUpon()
                 .setUri(Uri.parse(playable.audioUrl))
                 .setKey(songId)
@@ -135,7 +138,7 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                android.util.Log.e("Zeinth", "player error ${error.errorCodeName}", error)
+                android.util.Log.e("Zeinth", "player error ${error.errorCodeName}")
                 val current = state.value.current
                 if (current != null && retryForId != current.id) {
                     retryForId = current.id
@@ -227,7 +230,7 @@ class PlaybackService : MediaSessionService() {
         if (intent?.action == ACTION_PLAY_QUEUE) {
             val songs = runCatching {
                 val array = JSONArray(intent.getStringExtra(EXTRA_QUEUE) ?: "[]")
-                List(array.length()) { Song.fromJson(array.getJSONObject(it)) }
+                List(minOf(array.length(), 500)) { Song.fromJson(array.getJSONObject(it)) }
             }.getOrDefault(emptyList())
             val index = intent.getIntExtra(EXTRA_INDEX, 0)
             if (songs.isNotEmpty()) playQueue(songs, index)
@@ -328,7 +331,7 @@ class PlaybackService : MediaSessionService() {
             for (song in upcoming) {
                 runCatching {
                     val playable = ZeinthGraph.repository.resolve(song.id)
-                    if (playable.sabrBootstrap != null || playable.audioUrl.startsWith("sabr://")) {
+                    if (playable.sabrBootstrap != null || !playable.audioUrl.startsWith("https://")) {
                         return@runCatching
                     }
                     val urlAndHeaders = playable.audioUrl to playable.headers

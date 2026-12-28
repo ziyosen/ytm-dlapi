@@ -46,7 +46,7 @@ object CrashLog {
                 if (file.length() > 64_000) file.delete()
                 file.appendText(
                     "\n--- ${java.util.Date()} thread=${thread.name} ---\n" +
-                        android.util.Log.getStackTraceString(error).take(8_000),
+                        android.util.Log.getStackTraceString(error).replace(Regex("https?://\\S+"), "[url]").take(8_000),
                 )
             }
             previous?.uncaughtException(thread, error)
@@ -84,13 +84,19 @@ data class Song(
         .put("durationSeconds", durationSeconds ?: JSONObject.NULL)
 
     companion object {
-        fun fromJson(o: JSONObject): Song = Song(
-            id = o.getString("id"),
-            title = o.optString("title"),
-            artist = o.optString("artist"),
-            thumbnail = o.optString("thumbnail").ifBlank { null },
-            durationSeconds = if (o.isNull("durationSeconds")) null else o.optInt("durationSeconds").takeIf { it > 0 },
-        )
+        fun fromJson(o: JSONObject): Song {
+            // PlaybackService is exported for the media session, so queue JSON
+            // is untrusted input: validate the id and cap every field.
+            val id = o.getString("id")
+            require(id.matches(Regex("[A-Za-z0-9_-]{6,20}"))) { "bad song id" }
+            return Song(
+                id = id,
+                title = o.optString("title").take(200),
+                artist = o.optString("artist").take(200),
+                thumbnail = o.optString("thumbnail").takeIf { it.startsWith("https://") }?.take(500),
+                durationSeconds = if (o.isNull("durationSeconds")) null else o.optInt("durationSeconds").takeIf { it in 1..86_400 },
+            )
+        }
     }
 }
 
