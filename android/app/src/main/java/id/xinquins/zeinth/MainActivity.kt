@@ -618,19 +618,6 @@ private fun HomeScreen(
 ) {
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
         item { Header(s, language, onLanguage) }
-        if (!home?.chips.isNullOrEmpty()) {
-            item {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    itemsIndexed(home?.chips.orEmpty(), key = { index, chip -> "$index-${chip.first}" }, contentType = { _, _ -> "chip" }) { _, chip ->
-                        FilterChip(selected = selectedChip == chip.second, onClick = { onChip(chip.second) }, label = { Text(chip.first) })
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-            }
-        }
         if (loading) {
             item {
                 Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
@@ -780,6 +767,8 @@ private fun CookieSection(language: AppLanguage) {
             onClick = { showInput = !showInput },
             modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp).heightIn(min = 52.dp),
         ) { Text(if (id) "Masukkan cookie" else "Enter cookie") }
+        Text(if (id) "Opsional" else "Optional", color = Muted, fontSize = 12.sp,
+            modifier = Modifier.padding(bottom = 4.dp))
         if (showInput) {
             OutlinedTextField(
                 value = input,
