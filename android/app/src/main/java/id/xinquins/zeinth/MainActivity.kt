@@ -509,7 +509,7 @@ private fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(home?.chips.orEmpty(), key = { it.first }, contentType = { "chip" }) { chip ->
+                    itemsIndexed(home?.chips.orEmpty(), key = { index, chip -> "$index-${chip.first}" }, contentType = { _, _ -> "chip" }) { _, chip ->
                         FilterChip(selected = selectedChip == chip.second, onClick = { onChip(chip.second) }, label = { Text(chip.first) })
                     }
                 }
@@ -531,8 +531,8 @@ private fun HomeScreen(
                 }
             }
         }
-        home?.sections?.forEach { section ->
-            item(key = "section-${section.title}", contentType = "section") {
+        home?.sections?.forEachIndexed { sectionIndex, section ->
+            item(key = "section-$sectionIndex-${section.title}", contentType = "section") {
                 Text(
                     section.title,
                     fontWeight = FontWeight.Bold,
@@ -543,7 +543,7 @@ private fun HomeScreen(
                     contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    itemsIndexed(section.songs.take(16), key = { _, song -> song.id }, contentType = { _, _ -> "card" }) { index, song ->
+                    itemsIndexed(section.songs.take(16), key = { index, song -> "$index-${song.id}" }, contentType = { _, _ -> "card" }) { index, song ->
                         SongCard(song, onClick = { onPlay(section.songs, index) }, onMix = { onMix(song) }, s = s)
                     }
                 }
@@ -607,7 +607,7 @@ private fun SearchScreen(
                                 Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp)); Text(s.playAll)
                             }
-                            Button(onClick = { onMix(results[outcome.startIndex]) }, shape = RoundedCornerShape(20.dp)) {
+                            Button(onClick = { onMix(results[outcome.startIndex.coerceIn(results.indices)]) }, shape = RoundedCornerShape(20.dp)) {
                                 Icon(Icons.Filled.Radio, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp)); Text(s.radio)
                             }
@@ -615,7 +615,7 @@ private fun SearchScreen(
                     }
                 }
             }
-            itemsIndexed(results, key = { _, song -> song.id }, contentType = { _, _ -> "song" }) { index, song ->
+            itemsIndexed(results, key = { index, song -> "$index-${song.id}" }, contentType = { _, _ -> "song" }) { index, song ->
                 SongRow(
                     song, s, false, favoriteIds.contains(song.id),
                     onPlay = { onPlay(results, index) },
@@ -648,20 +648,20 @@ private fun CollectionScreen(
             Text(s.collection, fontWeight = FontWeight.Black, fontSize = 28.sp, modifier = Modifier.padding(20.dp))
             Text("${s.language}: ${if (language == AppLanguage.ID) "Indonesia" else "English"}", color = Muted, modifier = Modifier.padding(horizontal = 20.dp))
             Text(s.cached, color = Accent, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-            crash?.let { Text(it, color = Color(0xFFFCA5A5), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
+            crash?.let { Text(it.take(4000), color = Color(0xFFFCA5A5), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) }
         }
         if (favorites.isEmpty() && recent.isEmpty()) {
             item { Text(s.emptyCollection, color = Muted, modifier = Modifier.padding(20.dp)) }
         }
         if (favorites.isNotEmpty()) {
             item { Text(s.favorites, fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.padding(20.dp)) }
-            itemsIndexed(favorites, key = { _, song -> "fav-${song.id}" }, contentType = { _, _ -> "song" }) { index, song ->
+            itemsIndexed(favorites, key = { index, song -> "fav-$index-${song.id}" }, contentType = { _, _ -> "song" }) { index, song ->
                 SongRow(song, s, false, true, { onPlay(favorites, index) }, { onMix(song) }, { onFavorite(song) })
             }
         }
         if (recent.isNotEmpty()) {
             item { Text(s.recent, fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.padding(20.dp)) }
-            itemsIndexed(recent, key = { _, song -> "recent-${song.id}" }, contentType = { _, _ -> "song" }) { index, song ->
+            itemsIndexed(recent, key = { index, song -> "recent-$index-${song.id}" }, contentType = { _, _ -> "song" }) { index, song ->
                 SongRow(
                     song, s, false, favoriteIds.contains(song.id),
                     { onPlay(recent, index) }, { onMix(song) }, { onFavorite(song) },
@@ -755,10 +755,14 @@ private fun Cover(song: Song, modifier: Modifier, radius: Int) {
     }
 }
 
+private val ThumbSizeRegex = Regex("=w\\d+-h\\d+")
+private val HqThumbRegex = Regex("/hqdefault\\.jpg")
+private val MaxResThumbRegex = Regex("/maxresdefault\\.jpg")
+
 private fun sizedThumbnail(url: String, px: Int): String =
-    url.replace(Regex("=w\\d+-h\\d+"), "=w$px-h$px")
-        .replace(Regex("/hqdefault\\.jpg"), "/mqdefault.jpg")
-        .replace(Regex("/maxresdefault\\.jpg"), "/mqdefault.jpg")
+    url.replace(ThumbSizeRegex, "=w$px-h$px")
+        .replace(HqThumbRegex, "/mqdefault.jpg")
+        .replace(MaxResThumbRegex, "/mqdefault.jpg")
 
 @UnstableApi
 @Composable
@@ -892,17 +896,17 @@ private fun NowPlayingScreen(
             }
             Spacer(Modifier.height(20.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = onRadio, shape = RoundedCornerShape(18.dp)) {
+                Button(onClick = onRadio, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f)) {
                     Icon(Icons.Filled.Radio, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(s.radio)
                 }
-                Button(onClick = onLyrics, shape = RoundedCornerShape(18.dp)) {
+                Button(onClick = onLyrics, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f)) {
                     Icon(Icons.Filled.Lyrics, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(s.lyrics)
                 }
-                Button(onClick = onQueue, shape = RoundedCornerShape(18.dp)) {
+                Button(onClick = onQueue, shape = RoundedCornerShape(18.dp), modifier = Modifier.weight(1f)) {
                     Icon(Icons.Filled.QueueMusic, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(s.queue)
