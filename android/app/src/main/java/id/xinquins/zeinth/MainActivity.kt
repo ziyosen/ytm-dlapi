@@ -149,7 +149,7 @@ private fun ZeinthTheme(content: @Composable () -> Unit) {
 private fun ZeinthLogo(modifier: Modifier = Modifier) {
     Image(
         painter = painterResource(R.drawable.zeinthhub_logo),
-        contentDescription = "ZeinthHub Music",
+        contentDescription = "Zeinth Music",
         modifier = modifier.clip(RoundedCornerShape(28)),
         contentScale = ContentScale.Crop,
     )
@@ -235,9 +235,9 @@ private fun ZeinthApp() {
         updateError = null
         if (!UpdateChecker.canInstall(context)) {
             updateError = if (language == AppLanguage.ID)
-                "Izinkan \"Install unknown apps\" untuk ZeinthHub Music, lalu ketuk Update lagi."
+                "Izinkan \"Install unknown apps\" untuk Zeinth Music, lalu ketuk Update lagi."
             else
-                "Allow \"Install unknown apps\" for ZeinthHub Music, then tap Update again."
+                "Allow \"Install unknown apps\" for Zeinth Music, then tap Update again."
             runCatching { UpdateChecker.openInstallPermissionSettings(context) }
             return
         }
@@ -532,7 +532,7 @@ private fun Header(s: Strings, language: AppLanguage, onLanguage: () -> Unit) {
             Text(
                 buildAnnotatedString {
                     append("ZEINTH")
-                    withStyle(SpanStyle(brush = Brush.horizontalGradient(listOf(Accent, Violet)))) { append("HUB") }
+                    withStyle(SpanStyle(brush = Brush.horizontalGradient(listOf(Accent, Violet)))) { append(" MUSIC") }
                 },
                 fontWeight = FontWeight.Black,
                 fontSize = 22.sp,
@@ -633,7 +633,7 @@ private fun SearchScreen(
             ZeinthLogo(Modifier.size(40.dp))
             Spacer(Modifier.width(12.dp))
             Column {
-                Text("ZeinthHub Music", fontWeight = FontWeight.Black, fontSize = 20.sp)
+                Text("Zeinth Music", fontWeight = FontWeight.Black, fontSize = 20.sp)
                 Text(s.search, color = Muted, fontSize = 13.sp)
             }
         }

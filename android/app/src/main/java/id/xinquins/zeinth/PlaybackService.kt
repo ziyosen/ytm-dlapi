@@ -215,7 +215,7 @@ class PlaybackService : MediaSessionService() {
             if (Build.VERSION.SDK_INT >= 26) {
                 val manager = getSystemService(NotificationManager::class.java)
                 manager?.createNotificationChannel(
-                    NotificationChannel("zeinth-playback", "ZeinthHub Music", NotificationManager.IMPORTANCE_LOW),
+                    NotificationChannel("zeinth-playback", "Zeinth Music", NotificationManager.IMPORTANCE_LOW),
                 )
             }
             val openApp = PendingIntent.getActivity(
@@ -228,7 +228,7 @@ class PlaybackService : MediaSessionService() {
                 @Suppress("DEPRECATION") Notification.Builder(this)
             }
             val notification = builder
-                .setContentTitle("ZeinthHub Music")
+                .setContentTitle("Zeinth Music")
                 .setContentText(state.value.current?.let { "${it.title} • ${it.artist}" } ?: "Siap memutar musik")
                 .setSmallIcon(R.drawable.ic_launcher_monochrome)
                 .setContentIntent(openApp)
