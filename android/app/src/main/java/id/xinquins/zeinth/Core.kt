@@ -212,7 +212,9 @@ object YouTubeLinkParser {
                 runCatching { java.net.URLDecoder.decode(it.substring(i + 1), "UTF-8") }.getOrDefault(it.substring(i + 1))
         }.toMap()
         fun valid(id: String?) = id?.takeIf { idRegex.matches(it) }
-        val list = valid(params["list"])
+        // Mix system lists (RDMM, RDTM) are only 4 chars; the generic
+        // 6+ id rule silently dropped them (matrix test, build 56).
+        val list = params["list"]?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{4,}")) }
         val fromMain = host != "music.youtube.com"
         val video = valid(params["v"])
         if (isShort) {
