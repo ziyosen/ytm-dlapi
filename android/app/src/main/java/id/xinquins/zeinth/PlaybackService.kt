@@ -68,6 +68,8 @@ class PlaybackService : MediaSessionService() {
     private var prefetchJob: Job? = null
     private var retries = 0
     private var retryForId: String? = null
+    private var retryJob: Job? = null
+    @Volatile private var pendingIndex: Int? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -133,6 +135,7 @@ class PlaybackService : MediaSessionService() {
             override fun onEvents(player: Player, events: Player.Events) {
                 publish()
                 if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                    if (pendingIndex == player.currentMediaItemIndex) pendingIndex = null
                     retries = 0
                     retryForId = null
                     state.value.current?.let { ZeinthGraph.store.addRecent(it) }
@@ -151,7 +154,8 @@ class PlaybackService : MediaSessionService() {
                     ZeinthGraph.repository.invalidate(current.id)
                     retries += 1
                     val attempt = retries
-                    scope.launch {
+                    retryJob?.cancel()
+                    retryJob = scope.launch {
                         delay(attempt * 2_000L)
                         // Anti-skip, same as web: retry this song, never jump away by ourselves.
                         if (instance === this@PlaybackService && ::player.isInitialized) {
@@ -297,7 +301,7 @@ class PlaybackService : MediaSessionService() {
                 .build()
         }
         retries = 0
-        retryForId = null
+        retryForId = null; retryJob?.cancel(); pendingIndex = null
         state.value = state.value.copy(queue = songs, index = index.coerceIn(0, songs.lastIndex), error = null)
         player.setMediaItems(items, index.coerceIn(0, songs.lastIndex), 0)
         player.prepare()
@@ -310,28 +314,37 @@ class PlaybackService : MediaSessionService() {
     fun next() {
         if (!::player.isInitialized) return
         runCatching {
+            // Cancel error-retry: it could seek back and eat the tap
+            // (Bos: skip needed 2 taps).
+            retryJob?.cancel(); retries = 0; retryForId = null
             if (player.shuffleModeEnabled) {
                 player.seekToNextMediaItem()
             } else {
-                // One tap must change song even when Mix/search queues contain
-                // the same song consecutively (seed repeated as next item).
+                // Base on the desired (pending/state) index, not only
+                // ExoPlayer's async index: publish() used to overwrite
+                // the target back to the old song before transition.
+                val base = pendingIndex ?: state.value.index.takeIf { it >= 0 }
+                    ?: player.currentMediaItemIndex
                 val target = QueueNavigation.nextIndex(
                     state.value.queue.map { it.id },
-                    player.currentMediaItemIndex,
+                    base,
                     player.repeatMode == Player.REPEAT_MODE_ALL,
                 )
                 if (target != null) {
+                    pendingIndex = target
                     state.value = state.value.copy(index = target, error = null)
                     player.seekTo(target, 0)
+                    if (player.playbackState == Player.STATE_IDLE ||
+                        player.playbackState == Player.STATE_ENDED) player.prepare()
                 }
             }
             player.play()
-            publish()
         }
     }
     fun previous() {
         if (!::player.isInitialized) return
         runCatching {
+            retryJob?.cancel(); retries = 0; retryForId = null
             if (player.currentPosition > 3_000) {
                 player.seekTo(0)
             } else if (player.shuffleModeEnabled) {
@@ -339,15 +352,16 @@ class PlaybackService : MediaSessionService() {
             } else {
                 val target = QueueNavigation.previousIndex(
                     state.value.queue.map { it.id },
-                    player.currentMediaItemIndex,
+                    pendingIndex ?: state.value.index.takeIf { it >= 0 } ?: player.currentMediaItemIndex,
                     player.repeatMode == Player.REPEAT_MODE_ALL,
                 )
                 if (target != null) {
+                    pendingIndex = target
                     state.value = state.value.copy(index = target, error = null)
                     player.seekTo(target, 0)
+                    player.play()
                 }
             }
-            publish()
         }
     }
     fun seekTo(positionMs: Long) { if (::player.isInitialized) runCatching { player.seekTo(positionMs) } }
@@ -377,7 +391,8 @@ class PlaybackService : MediaSessionService() {
     private fun publishUnsafe() {
         val old = state.value
         val next = old.copy(
-            index = if (old.queue.isEmpty()) -1 else player.currentMediaItemIndex.coerceIn(0, old.queue.lastIndex),
+            index = if (old.queue.isEmpty()) -1
+                else (pendingIndex ?: player.currentMediaItemIndex).coerceIn(0, old.queue.lastIndex),
             isPlaying = player.isPlaying,
             isBuffering = player.playbackState == Player.STATE_BUFFERING,
             durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }

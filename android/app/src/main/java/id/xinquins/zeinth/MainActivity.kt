@@ -244,6 +244,7 @@ private fun ZeinthApp() {
     var homeJob by remember { mutableStateOf<Job?>(null) }
     var searchJob by remember { mutableStateOf<Job?>(null) }
     var mixJob by remember { mutableStateOf<Job?>(null) }
+    var mixNotice by remember { mutableStateOf<String?>(null) }
     val favoriteIds = remember(favorites) { favorites.mapTo(HashSet()) { it.id } }
     val player by PlaybackService.uiState.collectAsState()
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
@@ -288,7 +289,9 @@ private fun ZeinthApp() {
         mixJob?.cancel()
         mixJob = scope.launch {
             runCatching { ZeinthGraph.repository.mix(seed) }
-                .onSuccess { songs ->
+                .onSuccess { result ->
+                    val songs = result.songs
+                    mixNotice = result.sourceLabel
                     val start = songs.indexOfFirst { it.id == seed.id }.coerceAtLeast(0)
                     play(songs, start)
                     showNowPlaying = true
@@ -582,6 +585,15 @@ private fun ZeinthApp() {
                         }
                     }
                 }
+            }
+            mixNotice?.let { notice ->
+                Text(
+                    text = notice,
+                    color = Accent,
+                    fontSize = 12.sp,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp)
+                        .clickable { mixNotice = null }.padding(horizontal = 14.dp, vertical = 8.dp),
+                )
             }
             if (error != null && tab != Tab.HOME) {
                 Text(
@@ -908,11 +920,11 @@ private fun AccountSection(language: AppLanguage, onCookieChanged: () -> Unit = 
             onLoggedIn = { cookie, session ->
                 showLogin = false
                 val captured = CookieStore.saveLogin(ctx, cookie, session)
-                // Amanah: after capture the session exists only in the
-                // encrypted store; wipe the WebView jar/storage copy.
-                CookieManager.getInstance().removeAllCookies(null)
+                // Bos choice 2026-12-29: keep the WebView jar so Google
+                // recognises this device next login (wiping it forced a
+                // fresh slow 2FA every time). Jar is wiped only on
+                // Keluar. Flush so it survives process death.
                 CookieManager.getInstance().flush()
-                WebStorage.getInstance().deleteAllData()
                 if (captured) {
                     saved = true
                     onCookieChanged(); verify()
@@ -1095,6 +1107,9 @@ private fun YouTubeLoginDialog(
             if (event == Lifecycle.Event.ON_RESUME) {
                 loginWebView?.onResume()
                 loginWebView?.resumeTimers()
+            } else if (event == Lifecycle.Event.ON_PAUSE) {
+                // Persist jar before switching to Google notification.
+                CookieManager.getInstance().flush()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -1179,7 +1194,7 @@ private fun YouTubeLoginDialog(
                 }
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
-                    onRelease = { it.stopLoading(); it.destroy() },
+                    onRelease = { if (loginWebView === it) loginWebView = null; CookieManager.getInstance().flush(); it.stopLoading(); it.destroy() },
                     factory = { context ->
                         WebView(context).apply {
                             loginWebView = this
