@@ -24,8 +24,8 @@ android {
         applicationId = "id.xinquins.zeinth"
         minSdk = 24
         targetSdk = 37
-        versionCode = 20
-        versionName = "0.2.9"
+        versionCode = 21
+        versionName = "0.2.10"
     }
 
     splits {
@@ -104,6 +104,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("io.ktor:ktor-client-core:3.6.2")
     implementation("io.ktor:ktor-client-okhttp:3.6.2")
+    implementation("io.ktor:ktor-client-content-negotiation:3.6.2")
+    implementation("io.ktor:ktor-serialization-kotlinx-json:3.6.2")
     // GPL-3.0 dependency. Zeinth Android source is distributed under GPL-3.0-or-later; see ../NOTICE.md.
     implementation("com.github.MetrolistGroup.innertubex:innertubex:v0.14.0")
     testImplementation("junit:junit:4.13.2")

@@ -21,6 +21,9 @@ import com.metrolist.innertubex.pages.moreSearchResults
 import com.metrolist.innertubex.pages.searchPage
 import com.metrolist.innertubex.pages.watchQueue
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.serialization.kotlinx.json.json
+import kotlinx.serialization.json.Json
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -522,10 +525,35 @@ object ZeinthGraph {
     }
 }
 
+/** Short user-facing reason; never dump a raw stack-style message
+ *  (build 58 showed Bos a full Ktor serialization paragraph). */
+internal fun friendlyAuthError(error: Throwable): String {
+    val msg = error.message.orEmpty()
+    return when {
+        msg.contains("prepare request body") || msg.contains("ContentNegotiation") ->
+            "gagal menyiapkan permintaan akun, coba Muat ulang"
+        msg.contains("401") || msg.contains("403") ->
+            "sesi akun ditolak YouTube, coba Masuk YouTube lagi"
+        error is java.io.IOException -> "jaringan bermasalah, coba Muat ulang"
+        else -> msg.lineSequence().firstOrNull()?.take(100)?.takeIf { it.isNotBlank() }
+            ?: "sesi akun bermasalah, coba Muat ulang"
+    }
+}
+
+
 class MusicRepository(context: Context) {
     // Optional cookie interceptor only touches *.youtube.com; no cookie = anonymous.
+    // InnerTubeX v0.14.0: its anonymous client installs ContentNegotiation
+    // itself, but its authenticated client is httpClient.config{...} and
+    // inherits ours. Without the plugin here every logged-in typed body
+    // (BrowseBody home, NextBody Mix, SearchBody) dies client-side with
+    // "Fail to prepare request body ... Kotlin reflection is not
+    // available" before anything is sent (Bos build 58 screenshot), so
+    // Beranda silently fell back anonymous. Install it exactly like
+    // InnerTubeX's own anonymous client does.
     private val httpClient = HttpClient(OkHttp) {
         engine { preconfigured = CookieStore.okHttpClient(context) }
+        install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
     }
     private val innerTube = InnerTube(httpClient = httpClient)
     // InnerTubeX v0.14.0 (the latest release) exposes InnerTubeExtractor;
@@ -543,7 +571,11 @@ class MusicRepository(context: Context) {
     private val streams = extractor(httpClient)
     // Fully anonymous twin: if anything cookie-related ever breaks a
     // resolve, playback falls back here instead of failing the song.
-    private val anonStreams by lazy { extractor(HttpClient(OkHttp)) }
+    private val anonStreams by lazy {
+        extractor(HttpClient(OkHttp) {
+            install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+        })
+    }
     private val appContext = context.applicationContext
 
     fun hasCookie(): Boolean = CookieStore.has(appContext)
@@ -621,7 +653,7 @@ class MusicRepository(context: Context) {
     ): Pair<T, Boolean> {
         val first = runCatching { block() }
         if (first.isSuccess && !empty(first.getOrThrow())) { lastAuthError = null; return first.getOrThrow() to false }
-        lastAuthError = first.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message}" }
+        lastAuthError = first.exceptionOrNull()?.let { friendlyAuthError(it) }
             ?: "hasil akun kosong"
         if (!hasCookie()) return first.getOrThrow() to false
         CookieStore.suppressed = true
@@ -630,11 +662,9 @@ class MusicRepository(context: Context) {
             return block() to true
         } catch (anonError: Exception) {
             if (anonError is kotlinx.coroutines.CancellationException) throw anonError
-            val authReason = first.exceptionOrNull()?.message
             throw ZeinthException(
-                "Sesi akun ditolak YouTube dan jalur anonim juga gagal" +
-                    (anonError.message?.let { ": $it" } ?: "") +
-                    (authReason?.let { " (akun: $it)" } ?: ""),
+                "Sesi akun ditolak YouTube dan jalur anonim juga gagal: " +
+                    friendlyAuthError(anonError),
             )
         } finally {
             CookieStore.suppressed = false
