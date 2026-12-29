@@ -942,16 +942,27 @@ private fun AccountSection(language: AppLanguage, onCookieChanged: () -> Unit = 
     }
 }
 
-/** Login WebView: only YouTube/Google hosts, desktop UA (Google blocks
- *  sign-in in mobile WebViews), file access off. On each page finish we
- *  check the cookie jar; once SAPISID exists we read ytcfg session
- *  identity from the page itself and hand both to the caller. */
+/** ArchiveTune/InnerTune login pattern (own code): start at Google
+ *  ServiceLogin continuing to music.youtube.com, with the WebView's
+ *  DEFAULT user agent. Build 53 used a desktop Windows UA on
+ *  www.youtube.com; that mismatch (Android WebView claiming Windows)
+ *  is what Google rejected as "browser or app may not be secure".
+ *  Same Google account as regular YouTube, and the music shell is
+ *  where DATASYNC_ID/VISITOR_DATA come from. File access off. */
+internal const val YOUTUBE_LOGIN_URL =
+    "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com"
+
+/** Google's rejected-sign-in landing paths, for a clear fallback. */
+internal fun isLoginBlockedUrl(url: String): Boolean =
+    url.contains("/signin/rejected") || url.contains("disallowed_useragent")
 @Composable
 private fun YouTubeLoginDialog(
     id: Boolean,
     onDismiss: () -> Unit,
     onLoggedIn: (String, CookieStore.PageSession?) -> Unit,
 ) {
+    var blocked by remember { mutableStateOf(false) }
+    var loginWebView by remember { mutableStateOf<WebView?>(null) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -967,16 +978,38 @@ private fun YouTubeLoginDialog(
                         fontWeight = FontWeight.Bold, fontSize = 17.sp,
                     )
                 }
+                if (blocked) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text(
+                            if (id) "Google menolak login di jendela ini. Coba lagi, atau lanjut anonim saja, aplikasi tetap jalan."
+                            else "Google refused sign-in in this window. Try again, or continue anonymously; the app still works.",
+                            color = Muted, fontSize = 13.sp,
+                        )
+                        Row {
+                            Button(onClick = { blocked = false; loginWebView?.loadUrl(YOUTUBE_LOGIN_URL) }) {
+                                Text(if (id) "Coba lagi" else "Try again")
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            TextButton(onClick = onDismiss) {
+                                Text(if (id) "Lanjut anonim" else "Continue anonymously")
+                            }
+                        }
+                    }
+                }
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { context ->
                         WebView(context).apply {
+                            loginWebView = this
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.allowFileAccess = false
                             settings.allowContentAccess = false
-                            settings.userAgentString =
-                                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                            settings.setSupportZoom(true)
+                            settings.builtInZoomControls = true
+                            settings.displayZoomControls = false
+                            // No userAgentString override: default UA,
+                            // exactly like ArchiveTune/InnerTune.
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                             webViewClient = object : WebViewClient() {
@@ -988,6 +1021,7 @@ private fun YouTubeLoginDialog(
                                     return !allowed
                                 }
                                 override fun onPageFinished(view: WebView, url: String) {
+                                    if (isLoginBlockedUrl(url)) { blocked = true; return }
                                     val jar = listOf(
                                         "https://www.youtube.com", "https://music.youtube.com",
                                     ).mapNotNull { CookieManager.getInstance().getCookie(it) }
@@ -1005,7 +1039,7 @@ private fun YouTubeLoginDialog(
                                     }
                                 }
                             }
-                            loadUrl("https://www.youtube.com")
+                            loadUrl(YOUTUBE_LOGIN_URL)
                         }
                     },
                 )
