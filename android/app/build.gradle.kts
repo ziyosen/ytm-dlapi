@@ -109,6 +109,8 @@ dependencies {
     // GPL-3.0 dependency. Zeinth Android source is distributed under GPL-3.0-or-later; see ../NOTICE.md.
     implementation("com.github.MetrolistGroup.innertubex:innertubex:v0.14.0")
     testImplementation("junit:junit:4.13.2")
+    // Real org.json for JVM unit tests (Android stub throws "Stub!").
+    testImplementation("org.json:json:20240303")
 }
 
 // Bos's exact logo JPG is stored base64 (connector pushes UTF-8 only) and
