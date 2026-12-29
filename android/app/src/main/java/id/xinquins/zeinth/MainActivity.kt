@@ -14,7 +14,6 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,7 +40,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import android.webkit.CookieManager
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
@@ -828,19 +834,20 @@ private fun SearchScreen(
 }
 
 
-/** Optional manual cookie in Pengaturan: compact open/close card so it
- *  does not eat space; no cookie = fully anonymous. */
+/** Optional YouTube account in Pengaturan (ArchiveTune pattern, own
+ *  code): login in a WebView on youtube.com, capture cookie jar +
+ *  datasync/visitor/authUser automatically. No paste-cookie, no
+ *  password ever reaches Zeinth; logged out = fully anonymous. */
 @Composable
-private fun CookieSection(language: AppLanguage, onCookieChanged: () -> Unit = {}) {
+private fun AccountSection(language: AppLanguage, onCookieChanged: () -> Unit = {}) {
     val ctx = LocalContext.current
     val id = language == AppLanguage.ID
     var saved by remember { mutableStateOf(CookieStore.has(ctx)) }
-    var input by remember { mutableStateOf("") }
     var message by remember { mutableStateOf<String?>(null) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
     var active by remember { mutableStateOf<Boolean?>(null) }
-    val focusManager = LocalFocusManager.current
+    var showLogin by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     fun verify() {
         checking = true
@@ -850,95 +857,160 @@ private fun CookieSection(language: AppLanguage, onCookieChanged: () -> Unit = {
         }
     }
     LaunchedEffect(saved) { if (saved) verify() else active = null }
+    if (showLogin) {
+        YouTubeLoginDialog(
+            id = id,
+            onDismiss = { showLogin = false },
+            onLoggedIn = { cookie, session ->
+                showLogin = false
+                if (CookieStore.saveLogin(ctx, cookie, session)) {
+                    saved = true
+                    onCookieChanged(); verify()
+                    message = if (id) "Berhasil masuk. Beranda dimuat ulang, coba Mix lagi."
+                    else "Signed in. Home reloaded, try Mix again."
+                } else {
+                    message = if (id) "Login belum terbaca, coba lagi ya."
+                    else "Login was not captured, please try again."
+                }
+            },
+        )
+    }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).neuRaised(20).padding(horizontal = 16.dp, vertical = 6.dp)) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                .clickable {
-                    expanded = !expanded
-                    if (!expanded) focusManager.clearFocus(force = true)
-                }
+                .clickable { expanded = !expanded }
                 .padding(vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Cookie YouTube", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Text(if (id) "Akun YouTube" else "YouTube account", fontWeight = FontWeight.Bold, fontSize = 17.sp)
                 Text(
                     when {
                         checking && id -> "Opsional • mengecek akun…"
                         checking -> "Optional • checking account…"
-                        saved && active == true && id -> "Opsional • cookie aktif, akun terdeteksi ✓"
-                        saved && active == true -> "Optional • cookie active, account detected ✓"
+                        saved && active == true && id -> "Opsional • akun terdeteksi ✓"
+                        saved && active == true -> "Optional • account detected ✓"
                         saved && active == false && id -> "Opsional • tersimpan, akun belum terdeteksi"
                         saved && active == false -> "Optional • saved, account not detected yet"
                         saved && id -> "Opsional • tersimpan di perangkat ini"
                         saved -> "Optional • saved on this device"
-                        id -> "Opsional"
-                        else -> "Optional"
+                        id -> "Opsional • belum masuk"
+                        else -> "Optional • not signed in"
                     },
                     color = if (saved) Accent else Muted, fontSize = 12.sp,
                 )
             }
             Icon(
                 if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                contentDescription = if (id) "Buka tutup cookie" else "Expand cookie",
+                contentDescription = if (id) "Buka tutup akun" else "Expand account",
                 tint = Accent,
             )
         }
         if (expanded) {
             Text(
-                if (id) "Opsional. Tempel cookie akun YouTube kamu agar Beranda, pencarian, dan Mix makin sesuai seleramu. Tersimpan aman di perangkat ini dan tidak dikirim ke server kami"
-                else "Optional. Paste your YouTube account cookie so Home, search, and Mix match your taste better. Stored safely on this device and never sent to our server",
+                if (id) "Opsional. Masuk dengan akun YouTube kamu agar Beranda, pencarian, dan Mix makin sesuai seleramu. Sesi tersimpan aman di perangkat ini dan tidak dikirim ke server kami"
+                else "Optional. Sign in with your YouTube account so Home, search, and Mix match your taste better. The session is stored safely on this device and never sent to our server",
                 color = Muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp),
             )
             Text(
-                if (id) "Risiko: akun bisa kena batasan YouTube. Boleh dikosongkan, aplikasi tetap jalan anonim."
-                else "Risk: YouTube may restrict the account. You may leave this empty; the app stays anonymous.",
+                if (id) "Risiko: akun bisa kena batasan YouTube. Boleh tidak masuk, aplikasi tetap jalan anonim."
+                else "Risk: YouTube may restrict the account. You may stay signed out; the app stays anonymous.",
                 color = Muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp),
-            )
-            OutlinedTextField(
-                value = input,
-                onValueChange = { input = it },
-                label = { Text(if (id) "Tempel cookie di sini" else "Paste cookie here") },
-                visualTransformation = PasswordVisualTransformation(),
-                singleLine = false,
-                maxLines = 3,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = NeuDark, unfocusedContainerColor = NeuDark,
-                    focusedBorderColor = Accent, unfocusedBorderColor = NeuBorder,
-                    focusedTextColor = Color.White, unfocusedTextColor = Color.White,
-                ),
-                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
             )
             Row(Modifier.padding(bottom = 10.dp)) {
                 Button(
-                    onClick = {
-                        if (CookieStore.save(ctx, input)) {
-                            saved = true; input = ""; focusManager.clearFocus(force = true)
-                            // No restart needed: verify account + refresh
-                            // Beranda now so personalization applies at once.
-                            onCookieChanged(); verify()
-                            message = if (id) "Cookie tersimpan, Beranda dimuat ulang. Coba Mix lagi."
-                            else "Cookie saved, Home reloaded. Try Mix again."
-                        } else {
-                            message = if (id) "Cookie tidak valid, cek tempelannya."
-                            else "Invalid cookie, check what you pasted."
-                        }
-                    },
-                    enabled = input.isNotBlank(),
+                    onClick = { showLogin = true },
                     modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text(if (id) "Simpan cookie" else "Save cookie") }
+                ) { Text(if (id) "Masuk YouTube" else "Sign in to YouTube") }
                 Spacer(Modifier.width(10.dp))
                 TextButton(
                     onClick = {
-                        CookieStore.clear(ctx); saved = false; input = ""; active = null; onCookieChanged()
-                        message = if (id) "Cookie dihapus dari HP ini." else "Cookie removed from this phone."
+                        CookieStore.clear(ctx)
+                        CookieManager.getInstance().removeAllCookies(null)
+                        CookieManager.getInstance().flush()
+                        WebStorage.getInstance().deleteAllData()
+                        saved = false; active = null; onCookieChanged()
+                        message = if (id) "Sudah keluar, sesi dihapus dari HP ini."
+                        else "Signed out, session removed from this phone."
                     },
                     enabled = saved,
                     modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text(if (id) "Hapus cookie" else "Remove cookie") }
+                ) { Text(if (id) "Keluar" else "Sign out") }
             }
         }
         message?.let { Text(it, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp)) }
+    }
+}
+
+/** Login WebView: only YouTube/Google hosts, desktop UA (Google blocks
+ *  sign-in in mobile WebViews), file access off. On each page finish we
+ *  check the cookie jar; once SAPISID exists we read ytcfg session
+ *  identity from the page itself and hand both to the caller. */
+@Composable
+private fun YouTubeLoginDialog(
+    id: Boolean,
+    onDismiss: () -> Unit,
+    onLoggedIn: (String, CookieStore.PageSession?) -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = Bg) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(52.dp)) {
+                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = if (id) "Tutup" else "Close", modifier = Modifier.size(30.dp))
+                    }
+                    Text(
+                        if (id) "Masuk YouTube" else "Sign in to YouTube",
+                        fontWeight = FontWeight.Bold, fontSize = 17.sp,
+                    )
+                }
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = { context ->
+                        WebView(context).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
+                            settings.userAgentString =
+                                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
+                                    val host = request.url.host ?: return true
+                                    val allowed = host == "youtube.com" || host.endsWith(".youtube.com") ||
+                                        host == "google.com" || host.endsWith(".google.com") ||
+                                        host.endsWith(".googleusercontent.com") || host.endsWith(".gstatic.com")
+                                    return !allowed
+                                }
+                                override fun onPageFinished(view: WebView, url: String) {
+                                    val jar = listOf(
+                                        "https://www.youtube.com", "https://music.youtube.com",
+                                    ).mapNotNull { CookieManager.getInstance().getCookie(it) }
+                                        .joinToString("; ")
+                                    if (!jar.contains("SAPISID=")) return
+                                    view.evaluateJavascript(
+                                        "(function(){try{var d=(window.ytcfg&&window.ytcfg.data_)||{};" +
+                                            "return JSON.stringify({LOGGED_IN:!!d.LOGGED_IN,VISITOR_DATA:d.VISITOR_DATA||''," +
+                                            "DATASYNC_ID:d.DATASYNC_ID||'',SESSION_INDEX:d.SESSION_INDEX});}catch(e){return ''}})()",
+                                    ) { raw ->
+                                        val page = raw?.trim('"')?.replace("\\"", """).orEmpty()
+                                        val session = page.takeIf { it.isNotBlank() }
+                                            ?.let { CookieStore.parsePageSession(it) }
+                                        if (session?.loggedIn == true) onLoggedIn(jar, session)
+                                    }
+                                }
+                            }
+                            loadUrl("https://www.youtube.com")
+                        }
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -962,7 +1034,7 @@ private fun SettingsScreen(
             Text("${s.language}: ${if (language == AppLanguage.ID) "Indonesia" else "English"}",
                 color = Muted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         }
-        item { CookieSection(language, onCookieChanged) }
+        item { AccountSection(language, onCookieChanged) }
         item {
             NeuButton(
                 onClick = onCheckUpdate,
@@ -1208,19 +1280,29 @@ private fun NowPlayingScreen(
         // middle, controls below it, queue as small text at bottom center.
         // Weighted spacers share the empty space instead of dumping it all
         // under the controls. No like/comment/save/share buttons.
+        // Full iPod-style neumorphism panel (Bos sample), down chevron
+        // to minimise instead of an X; queue stays under the start time.
         Column(
-            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(start = 22.dp, end = 22.dp, top = 18.dp, bottom = 24.dp),
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
+                .padding(14.dp).shadow(18.dp, RoundedCornerShape(36.dp))
+                .clip(RoundedCornerShape(36.dp))
+                .background(Brush.linearGradient(listOf(Color(0xFF1D1D27), Color(0xFF101016))))
+                .border(1.dp, Color(0xFF30303E), RoundedCornerShape(36.dp))
+                .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(s.nowPlaying, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                IconButton(onClick = onClose, modifier = Modifier.size(56.dp)) {
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = s.close, modifier = Modifier.size(32.dp))
+                }
+                Text(
+                    s.nowPlaying, fontWeight = FontWeight.Bold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.size(56.dp))
             }
             Spacer(Modifier.weight(1f))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose, modifier = Modifier.size(56.dp)) {
-                    Icon(Icons.Filled.Close, contentDescription = s.close, modifier = Modifier.size(28.dp))
-                }
-            }
             val isVideoThumb = song.thumbnail?.contains("ytimg.com/vi/") == true ||
                 song.thumbnail?.contains("default.jpg") == true
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {

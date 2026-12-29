@@ -278,7 +278,11 @@ object CookieStore {
     private const val PREFS = "zeinth-cookie"
     private const val KEY_ALIAS = "zeinth-cookie-key"
     @Volatile private var cached: String? = null
+    @Volatile private var cachedSession: PageSession? = null
     @Volatile private var loaded = false
+    /** Set during anonymous fallback retry so a rejected session can
+     *  never poison Cari/Beranda/Mix (build 50 "Ada yang gagal"). */
+    @Volatile var suppressed: Boolean = false
 
     fun has(context: Context): Boolean = load(context) != null
 
@@ -320,18 +324,59 @@ object CookieStore {
 
     fun clear(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
-        cached = null; loaded = true
+        cached = null; cachedSession = null; loaded = true; suppressed = false
+    }
+
+    /** WebView-login session (ArchiveTune pattern, own code): cookie jar
+     *  plus datasync/visitor/authUser captured from YouTube's own page,
+     *  encrypted together on this phone only. */
+    fun saveLogin(context: Context, rawCookie: String, session: PageSession?): Boolean = runCatching {
+        val cookie = normalize(rawCookie) ?: return false
+        val json = JSONObject()
+            .put("cookie", cookie)
+            .put("loggedIn", session?.loggedIn ?: false)
+            .put("visitorData", session?.visitorData ?: JSONObject.NULL)
+            .put("dataSyncId", session?.dataSyncId ?: JSONObject.NULL)
+            .put("authUser", session?.authUser ?: JSONObject.NULL)
+            .toString()
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val body = cipher.doFinal(json.toByteArray(Charsets.UTF_8))
+        val stored = Base64.encodeToString(cipher.iv + body, Base64.NO_WRAP)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString("session", stored).remove("cookie").apply()
+        cached = cookie; cachedSession = session; loaded = true; suppressed = false
+        true
+    }.getOrDefault(false)
+
+    fun loadSession(context: Context): PageSession? {
+        load(context)
+        return cachedSession
     }
 
     fun load(context: Context): String? {
         if (loaded) return cached
-        cached = runCatching {
-            val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .getString("cookie", null) ?: return@runCatching null
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        fun decrypt(stored: String): String {
             val all = Base64.decode(stored, Base64.NO_WRAP)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, all.copyOfRange(0, 12)))
-            String(cipher.doFinal(all.copyOfRange(12, all.size)), Charsets.UTF_8)
+            return String(cipher.doFinal(all.copyOfRange(12, all.size)), Charsets.UTF_8)
+        }
+        cached = runCatching {
+            prefs.getString("session", null)?.let { stored ->
+                val json = JSONObject(decrypt(stored))
+                cachedSession = PageSession(
+                    loggedIn = json.optBoolean("loggedIn"),
+                    visitorData = json.optString("visitorData").takeIf { it.isNotBlank() && it != "null" },
+                    dataSyncId = json.optString("dataSyncId").takeIf { it.isNotBlank() && it != "null" },
+                    authUser = json.optString("authUser").takeIf { it.isNotBlank() && it != "null" },
+                )
+                return@runCatching json.optString("cookie").takeIf { it.isNotBlank() }
+            }
+            // Legacy pasted cookie from builds 45-50 still honoured until
+            // the user logs out; the paste UI itself is gone.
+            prefs.getString("cookie", null)?.let { decrypt(it) }
         }.getOrNull()
         loaded = true
         return cached
@@ -417,7 +462,7 @@ object CookieStore {
         val app = context.applicationContext
         return OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
             val request = chain.request()
-            val cookie = load(app)
+            val cookie = if (suppressed) null else load(app)
             // Never attach the cookie to the player endpoint: the resolver
             // uses non-WEB clients there, and cookie+SAPISIDHASH on those
             // requests broke playback ("Source error") after Bos saved a
@@ -433,7 +478,7 @@ object CookieStore {
                     .header("Origin", origin)
                     .header("X-Origin", origin)
                     .header("Referer", "$origin/")
-                    .header("X-Goog-AuthUser", "0")
+                    .header("X-Goog-AuthUser", cachedSession?.authUser ?: "0")
                 authorization(cookie, origin, System.currentTimeMillis() / 1000)?.let {
                     builder.header("Authorization", it)
                 }
@@ -492,6 +537,10 @@ class MusicRepository(context: Context) {
      *  onBehalfOfUser and Beranda/Mix stayed generic. Sync the real
      *  session identity before home/search/Mix. */
     private suspend fun syncCookieSession(force: Boolean = false) {
+        if (CookieStore.suppressed) {
+            innerTube.cookie = null; innerTube.useLoginForBrowse = false; innerTube.dataSyncId = null
+            return
+        }
         val cookie = CookieStore.load(appContext)
         if (cookie == null) {
             innerTube.cookie = null
@@ -503,6 +552,16 @@ class MusicRepository(context: Context) {
         if (!force && sessionSyncedFor == cookie) return
         innerTube.cookie = cookie
         innerTube.useLoginForBrowse = true
+        val stored = CookieStore.loadSession(appContext)
+        if (stored != null && stored.loggedIn && !stored.dataSyncId.isNullOrBlank()) {
+            stored.visitorData?.let { innerTube.visitorData = it }
+            innerTube.dataSyncId = stored.dataSyncId
+            stored.authUser?.let { innerTube.authUser = it }
+            webDataSyncId = stored.dataSyncId
+            accountActive = true
+            sessionSyncedFor = cookie
+            return
+        }
         val session = runCatching {
             val page = httpClient.get("https://music.youtube.com/") {
                 header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
@@ -531,7 +590,26 @@ class MusicRepository(context: Context) {
         return accountActive
     }
 
-    suspend fun home(params: String? = null): HomeData {
+    /** Auth first; any failure/empty result retries fully anonymous so
+     *  a rejected/expired session never breaks Cari/Beranda/Mix. */
+    private suspend fun <T> withAnonFallback(empty: (T) -> Boolean, block: suspend () -> T): T {
+        val first = runCatching { block() }
+        if (first.isSuccess && !empty(first.getOrThrow())) return first.getOrThrow()
+        if (!hasCookie()) return first.getOrThrow()
+        CookieStore.suppressed = true
+        innerTube.cookie = null; innerTube.useLoginForBrowse = false; innerTube.dataSyncId = null
+        try {
+            return block()
+        } finally {
+            CookieStore.suppressed = false
+            sessionSyncedFor = null
+        }
+    }
+
+    suspend fun home(params: String? = null): HomeData =
+        withAnonFallback(empty = { it.sections.isEmpty() }) { homeInner(params) }
+
+    private suspend fun homeInner(params: String? = null): HomeData {
         syncCookieSession()
         val page = innerTube.home(params)
         val sections = page.sections.mapNotNull { section ->
@@ -541,7 +619,10 @@ class MusicRepository(context: Context) {
         return HomeData(page.chips.map { it.title to it.params }, sections)
     }
 
-    suspend fun search(query: String): List<Song> {
+    suspend fun search(query: String): List<Song> =
+        withAnonFallback(empty = { it.isEmpty() }) { searchInner(query) }
+
+    private suspend fun searchInner(query: String): List<Song> {
         // Bos compares against YouTube main search, not YouTube Music:
         // YTM SONGS filter ranks/filters differently (same root cause as
         // the youtube.com Mix mismatch). Use WEB client search first,
@@ -564,7 +645,10 @@ class MusicRepository(context: Context) {
     /** Mix button: YouTube-main WEB Mix first (same generator as the
      *  youtube.com Mix Bos compares against, cookie-personalized when a
      *  cookie is saved); YouTube Music watchQueue only as fallback. */
-    suspend fun mix(seed: Song): List<Song> {
+    suspend fun mix(seed: Song): List<Song> =
+        withAnonFallback(empty = { it.isEmpty() }) { mixInner(seed) }
+
+    private suspend fun mixInner(seed: Song): List<Song> {
         syncCookieSession()
         val main = runCatching { youtubeMainMix(seed.id, "RD" + seed.id) }
             .getOrNull()?.takeIf { it.isNotEmpty() }

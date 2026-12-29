@@ -77,6 +77,23 @@ class CookieStoreTest {
         assertEquals("0", s.authUser)
     }
 
+    @Test fun normalizeWebViewJar() {
+        // CookieManager jar from www + music merged: duplicates dropped.
+        val n = CookieStore.normalize("SAPISID=a/b; HSID=x; SAPISID=a/b; __Secure-3PAPISID=c/d")
+        assertNotNull(n)
+        assertEquals(1, n!!.split("SAPISID=").size - 1)
+        assertTrue(n.contains("__Secure-3PAPISID=c/d"))
+    }
+
+    @Test fun parseLoginJsSession() {
+        val s = CookieStore.parsePageSession(
+            "{\"LOGGED_IN\":true,\"VISITOR_DATA\":\"v1\",\"DATASYNC_ID\":\"999||111\",\"SESSION_INDEX\":0}",
+        )
+        assertTrue(s.loggedIn)
+        assertEquals("999||111", s.dataSyncId)
+        assertEquals("v1", s.visitorData)
+    }
+
     @Test fun parsePageSessionAnonymous() {
         val s = CookieStore.parsePageSession("""{"LOGGED_IN":false,"VISITOR_DATA":"xyz"}""")
         assertFalse(s.loggedIn)
