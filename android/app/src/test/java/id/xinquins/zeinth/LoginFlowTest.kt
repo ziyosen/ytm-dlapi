@@ -70,9 +70,12 @@ class CaptureSessionTest {
         assertTrue(shouldCaptureSession("SAPISID=x", session(true, null)))
     }
 
-    @Test fun rejectsAnonymousJarOrEmptyIdentity() {
+    @Test fun rejectsAnonymousJar() {
         assertFalse(shouldCaptureSession("VISITOR=abc", session(true, "123")))
-        assertFalse(shouldCaptureSession("SAPISID=x", session(false, null)))
-        assertFalse(shouldCaptureSession("SAPISID=x", null))
+    }
+
+    @Test fun capturesAuthJarBeforeIdentityReady() {
+        assertTrue(shouldCaptureSession("SAPISID=x", session(false, null)))
+        assertTrue(shouldCaptureSession("SAPISID=x", null))
     }
 }

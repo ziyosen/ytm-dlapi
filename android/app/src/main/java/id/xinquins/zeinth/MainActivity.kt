@@ -1046,8 +1046,10 @@ internal fun isLoginStalled(lastNavigationMs: Long, nowMs: Long, currentUrl: Str
  *  tapping a song forced another navigation. Polling below retries
  *  on the already-open music page, no tap/close/reopen needed. */
 internal fun shouldCaptureSession(jar: String, session: CookieStore.PageSession?): Boolean =
-    jar.contains("SAPISID=") && session != null &&
-        (session.loggedIn || !session.dataSyncId.isNullOrBlank())
+    // Echo pattern: SAPISID jar on the music origin is itself the
+    // auth proof; identity may lag in the SPA shell and is then
+    // derived by syncCookieSession from the saved cookie.
+    jar.contains("SAPISID=")
 @Composable
 private fun YouTubeLoginDialog(
     id: Boolean,
@@ -1070,7 +1072,7 @@ private fun YouTubeLoginDialog(
             .joinToString("; ")
         if (!jar.contains("SAPISID=")) return
         view.evaluateJavascript(
-            "(function(){try{var c=window.ytcfg||{};var d=c.data_||{};" +
+            "(function(){try{var c=window.ytcfg||{};var d=Object.assign({},(window.yt&&window.yt.config_)||{},c.data_||{});" +
                 "var g=function(k){try{return c.get?c.get(k):d[k]}catch(e){return d[k]}};" +
                 "return JSON.stringify({LOGGED_IN:!!g('LOGGED_IN'),VISITOR_DATA:g('VISITOR_DATA')||''," +
                 "DATASYNC_ID:g('DATASYNC_ID')||'',SESSION_INDEX:g('SESSION_INDEX')});}catch(e){return ''}})()",
