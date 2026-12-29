@@ -81,7 +81,7 @@ class CookieStoreTest {
         // CookieManager jar from www + music merged: duplicates dropped.
         val n = CookieStore.normalize("SAPISID=a/b; HSID=x; SAPISID=a/b; __Secure-3PAPISID=c/d")
         assertNotNull(n)
-        assertEquals(1, n!!.split("SAPISID=").size - 1)
+        assertEquals(1, n!!.split(";").count { it.trim().startsWith("SAPISID=") })
         assertTrue(n.contains("__Secure-3PAPISID=c/d"))
     }
 
