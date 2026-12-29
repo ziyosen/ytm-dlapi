@@ -41,7 +41,10 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import android.os.Message
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -1016,6 +1019,26 @@ internal fun isYouTubeSessionOrigin(url: String): Boolean {
     val host = runCatching { java.net.URI(url).host }.getOrNull() ?: return false
     return host == "music.youtube.com" || host == "www.youtube.com"
 }
+
+/** Hosts the Google sign-in chain may navigate through (Echo pattern).
+ *  Build <=60 silently blocked googleapis/googlevideo/g.co navigations,
+ *  which can strand the 2FA challenge page mid-redirect. */
+internal fun isAllowedLoginHost(host: String?): Boolean {
+    val h = host?.lowercase() ?: return false
+    if (h == "g.co") return true
+    return listOf(
+        "google.com", "youtube.com", "gstatic.com",
+        "googleusercontent.com", "googleapis.com", "googlevideo.com",
+    ).any { h == it || h.endsWith(".$it") }
+}
+
+/** 2FA stall watchdog: Google prompt page polls in-page; if no
+ *  navigation happens for this long on accounts.google.com the user
+ *  gets a reload/anonymous escape instead of waiting forever. */
+internal const val LOGIN_STALL_MS = 75_000L
+internal fun isLoginStalled(lastNavigationMs: Long, nowMs: Long, currentUrl: String?): Boolean =
+    currentUrl?.contains("accounts.google.com") == true &&
+        nowMs - lastNavigationMs >= LOGIN_STALL_MS
 @Composable
 private fun YouTubeLoginDialog(
     id: Boolean,
@@ -1024,6 +1047,29 @@ private fun YouTubeLoginDialog(
 ) {
     var blocked by remember { mutableStateOf(false) }
     var loginWebView by remember { mutableStateOf<WebView?>(null) }
+    var loadProgress by remember { mutableStateOf(0) }
+    var lastNavigationMs by remember { mutableStateOf(System.currentTimeMillis()) }
+    var stalled by remember { mutableStateOf(false) }
+    // Returning from the Google prompt notification must restart the
+    // page's JS polling timers, or the 2FA page waits forever.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, loginWebView) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                loginWebView?.onResume()
+                loginWebView?.resumeTimers()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(loginWebView) {
+        while (true) {
+            delay(5_000)
+            val wv = loginWebView ?: continue
+            stalled = isLoginStalled(lastNavigationMs, System.currentTimeMillis(), wv.url)
+        }
+    }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = Bg) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -1057,8 +1103,36 @@ private fun YouTubeLoginDialog(
                         }
                     }
                 }
+                if (loadProgress in 1..99) {
+                    LinearProgressIndicator(
+                        progress = { loadProgress / 100f },
+                        color = Accent,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (stalled && !blocked) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text(
+                            if (id) "Verifikasi lama? Ketuk Ya di notifikasi Google, lalu tunggu sebentar. Kalau tetap macet, muat ulang halaman ini atau pilih Coba cara lain di halaman Google."
+                            else "Verification taking long? Tap Yes on the Google notification, then wait a moment. If it stays stuck, reload this page or choose Try another way on Google's page.",
+                            color = Muted, fontSize = 13.sp,
+                        )
+                        Row {
+                            Button(onClick = {
+                                stalled = false
+                                lastNavigationMs = System.currentTimeMillis()
+                                loginWebView?.reload()
+                            }) { Text(if (id) "Muat ulang" else "Reload") }
+                            Spacer(Modifier.width(10.dp))
+                            TextButton(onClick = onDismiss) {
+                                Text(if (id) "Lanjut anonim" else "Continue anonymously")
+                            }
+                        }
+                    }
+                }
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
+                    onRelease = { it.stopLoading(); it.destroy() },
                     factory = { context ->
                         WebView(context).apply {
                             loginWebView = this
@@ -1072,7 +1146,8 @@ private fun YouTubeLoginDialog(
                             settings.databaseEnabled = true
                             settings.javaScriptCanOpenWindowsAutomatically = true
                             settings.setSupportMultipleWindows(true)
-                            settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
+                            settings.cacheMode = WebSettings.LOAD_DEFAULT
+                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                             // Echo UA clean: default UA minus "; wv" and
                             // "Version/x.y" (2FA slow/rejected otherwise).
                             settings.userAgentString = cleanWebViewUa(
@@ -1081,20 +1156,42 @@ private fun YouTubeLoginDialog(
                             )
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                            // Fresh jar like Echo: a stale jar from an
-                            // older login mixes sessions and triggers
-                            // extra 2FA challenges.
-                            CookieManager.getInstance().removeAllCookies(null)
-                            CookieManager.getInstance().flush()
+                            // Multiple windows are enabled above, so a
+                            // WebChromeClient MUST answer window.open
+                            // (Echo pattern). Without it window.open
+                            // returns null and Google's 2FA challenge
+                            // page waits forever for a popup that
+                            // never opens (build 60 stuck 4 minutes).
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onCreateWindow(
+                                    view: WebView?, isDialog: Boolean,
+                                    isUserGesture: Boolean, resultMsg: Message?,
+                                ): Boolean {
+                                    val transport = resultMsg?.obj as? WebView.WebViewTransport
+                                        ?: return false
+                                    transport.webView = view
+                                    resultMsg.sendToTarget()
+                                    return true
+                                }
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    loadProgress = newProgress
+                                }
+                            }
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
-                                    val host = request.url.host ?: return true
-                                    val allowed = host == "youtube.com" || host.endsWith(".youtube.com") ||
-                                        host == "google.com" || host.endsWith(".google.com") ||
-                                        host.endsWith(".googleusercontent.com") || host.endsWith(".gstatic.com")
-                                    return !allowed
+                                    val scheme = request.url.scheme?.lowercase()
+                                    if (scheme != "http" && scheme != "https") return true
+                                    return !isAllowedLoginHost(request.url.host)
+                                }
+                                override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                                    lastNavigationMs = System.currentTimeMillis()
+                                    stalled = false
+                                }
+                                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                                    lastNavigationMs = System.currentTimeMillis()
                                 }
                                 override fun onPageFinished(view: WebView, url: String) {
+                                    lastNavigationMs = System.currentTimeMillis()
                                     if (isLoginBlockedUrl(url)) { blocked = true; return }
                                     if (!isYouTubeSessionOrigin(url)) return
                                     val jar = listOf(
@@ -1114,7 +1211,16 @@ private fun YouTubeLoginDialog(
                                     }
                                 }
                             }
-                            loadUrl(YOUTUBE_LOGIN_URL)
+                            // Fresh jar like Echo, but wait for the
+                            // clear to finish before loading (Archive
+                            // pattern): async removal finishing after
+                            // ServiceLogin set its cookies would wipe
+                            // the session mid-flow.
+                            val wv = this
+                            CookieManager.getInstance().removeAllCookies {
+                                CookieManager.getInstance().flush()
+                                wv.post { wv.loadUrl(YOUTUBE_LOGIN_URL) }
+                            }
                         }
                     },
                 )

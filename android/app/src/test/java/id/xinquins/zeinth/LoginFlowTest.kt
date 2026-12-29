@@ -32,3 +32,26 @@ class LoginFlowTest {
         assertFalse(isLoginBlockedUrl("https://music.youtube.com/"))
     }
 }
+
+class LoginStallTest {
+    @Test fun loginChainHostsAllowed() {
+        // Echo host pattern: the 2FA redirect chain may pass through
+        // googleapis/googlevideo/g.co; build <=60 blocked those.
+        assertTrue(isAllowedLoginHost("accounts.google.com"))
+        assertTrue(isAllowedLoginHost("music.youtube.com"))
+        assertTrue(isAllowedLoginHost("youtubei.googleapis.com"))
+        assertTrue(isAllowedLoginHost("rr1---sn.googlevideo.com"))
+        assertTrue(isAllowedLoginHost("g.co"))
+        assertFalse(isAllowedLoginHost("google.com.evil.example"))
+        assertFalse(isAllowedLoginHost("evilgoogle.com"))
+        assertFalse(isAllowedLoginHost(null))
+    }
+
+    @Test fun stallOnlyOnGoogleChallengeAfterTimeout() {
+        val t0 = 1_000_000L
+        assertFalse(isLoginStalled(t0, t0 + 10_000, "https://accounts.google.com/signin/challenge"))
+        assertTrue(isLoginStalled(t0, t0 + LOGIN_STALL_MS, "https://accounts.google.com/signin/challenge"))
+        assertFalse(isLoginStalled(t0, t0 + LOGIN_STALL_MS * 4, "https://music.youtube.com/"))
+        assertFalse(isLoginStalled(t0, t0 + LOGIN_STALL_MS * 4, null))
+    }
+}
