@@ -1144,35 +1144,14 @@ private fun YouTubeLoginDialog(
                             settings.builtInZoomControls = true
                             settings.displayZoomControls = false
                             settings.databaseEnabled = true
-                            settings.javaScriptCanOpenWindowsAutomatically = true
-                            settings.setSupportMultipleWindows(true)
                             settings.cacheMode = WebSettings.LOAD_DEFAULT
                             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                            // Echo UA clean: default UA minus "; wv" and
-                            // "Version/x.y" (2FA slow/rejected otherwise).
-                            settings.userAgentString = cleanWebViewUa(
-                                settings.userAgentString
-                                    ?: android.webkit.WebSettings.getDefaultUserAgent(context),
-                            )
+                            // Default WebView UA (Archive/Aura/InnerTune; build 54 login
+                            // succeeded on Bos phone). UA-clean from build 58 coincided
+                            // with slow 2FA, so it is reverted.
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                            // Multiple windows are enabled above, so a
-                            // WebChromeClient MUST answer window.open
-                            // (Echo pattern). Without it window.open
-                            // returns null and Google's 2FA challenge
-                            // page waits forever for a popup that
-                            // never opens (build 60 stuck 4 minutes).
                             webChromeClient = object : WebChromeClient() {
-                                override fun onCreateWindow(
-                                    view: WebView?, isDialog: Boolean,
-                                    isUserGesture: Boolean, resultMsg: Message?,
-                                ): Boolean {
-                                    val transport = resultMsg?.obj as? WebView.WebViewTransport
-                                        ?: return false
-                                    transport.webView = view
-                                    resultMsg.sendToTarget()
-                                    return true
-                                }
                                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                     loadProgress = newProgress
                                 }
@@ -1211,16 +1190,11 @@ private fun YouTubeLoginDialog(
                                     }
                                 }
                             }
-                            // Fresh jar like Echo, but wait for the
-                            // clear to finish before loading (Archive
-                            // pattern): async removal finishing after
-                            // ServiceLogin set its cookies would wipe
-                            // the session mid-flow.
-                            val wv = this
-                            CookieManager.getInstance().removeAllCookies {
-                                CookieManager.getInstance().flush()
-                                wv.post { wv.loadUrl(YOUTUBE_LOGIN_URL) }
-                            }
+                            // Do NOT clear cookies (Aura/InnerTune pattern): clearing forced
+                            // a fresh 2FA challenge on every login open and verification
+                            // crawled. Existing Google session lets ServiceLogin continue
+                            // straight to YouTube; Keluar still wipes the jar.
+                            loadUrl(YOUTUBE_LOGIN_URL)
                         }
                     },
                 )
