@@ -731,7 +731,7 @@ private fun HomeScreen(
                                 else "Your YouTube account home ✓"
                             home.accountRejected ->
                                 if (language == AppLanguage.ID)
-                                    "Beranda anonim — sesi akun ditolak, coba Muat ulang"
+                                    "Beranda anonim — sesi ditolak: ${home.accountError ?: "coba Muat ulang"}"
                                 else "Anonymous home — account session rejected, try Refresh"
                             else ->
                                 if (language == AppLanguage.ID) "Beranda anonim"
@@ -994,6 +994,12 @@ internal const val YOUTUBE_LOGIN_URL =
     "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com"
 
 /** Google's rejected-sign-in landing paths, for a clear fallback. */
+/** Echo pattern: mask the embedded-WebView signature ("; wv" and
+ *  "Version/x.y") so Google 2FA runs like a real browser and does
+ *  not crawl/reject. */
+internal fun cleanWebViewUa(ua: String): String =
+    ua.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
+
 internal fun isLoginBlockedUrl(url: String): Boolean =
     url.contains("/signin/rejected") || url.contains("disallowed_useragent")
 @Composable
@@ -1049,10 +1055,23 @@ private fun YouTubeLoginDialog(
                             settings.setSupportZoom(true)
                             settings.builtInZoomControls = true
                             settings.displayZoomControls = false
-                            // No userAgentString override: default UA,
-                            // exactly like ArchiveTune/InnerTune.
+                            settings.databaseEnabled = true
+                            settings.javaScriptCanOpenWindowsAutomatically = true
+                            settings.setSupportMultipleWindows(true)
+                            settings.cacheMode = android.webkit.WebSettings.LOAD_DEFAULT
+                            // Echo UA clean: default UA minus "; wv" and
+                            // "Version/x.y" (2FA slow/rejected otherwise).
+                            settings.userAgentString = cleanWebViewUa(
+                                settings.userAgentString
+                                    ?: android.webkit.WebSettings.getDefaultUserAgent(context),
+                            )
                             CookieManager.getInstance().setAcceptCookie(true)
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                            // Fresh jar like Echo: a stale jar from an
+                            // older login mixes sessions and triggers
+                            // extra 2FA challenges.
+                            CookieManager.getInstance().removeAllCookies(null)
+                            CookieManager.getInstance().flush()
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
                                     val host = request.url.host ?: return true
@@ -1064,7 +1083,7 @@ private fun YouTubeLoginDialog(
                                 override fun onPageFinished(view: WebView, url: String) {
                                     if (isLoginBlockedUrl(url)) { blocked = true; return }
                                     val jar = listOf(
-                                        "https://www.youtube.com", "https://music.youtube.com",
+                                        "https://music.youtube.com", "https://www.youtube.com",
                                     ).mapNotNull { CookieManager.getInstance().getCookie(it) }
                                         .joinToString("; ")
                                     if (!jar.contains("SAPISID=")) return

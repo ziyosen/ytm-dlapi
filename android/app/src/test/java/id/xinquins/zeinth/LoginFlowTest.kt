@@ -16,6 +16,15 @@ class LoginFlowTest {
         )
     }
 
+    @Test fun webViewUaCleanedLikeEcho() {
+        val raw = "Mozilla/5.0 (Linux; Android 14; Redmi A3 Build/UP1A; wv) " +
+            "AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0 Mobile Safari/537.36"
+        val clean = cleanWebViewUa(raw)
+        assertFalse(clean.contains("; wv"))
+        assertFalse(clean.contains("Version/"))
+        assertTrue(clean.contains("Chrome/120.0"))
+    }
+
     @Test fun blockedSignInUrlsDetectedForFallback() {
         assertTrue(isLoginBlockedUrl("https://accounts.google.com/signin/rejected?x=1"))
         assertTrue(isLoginBlockedUrl("https://accounts.google.com/o/oauth2/error?error=disallowed_useragent"))

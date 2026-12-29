@@ -129,6 +129,7 @@ data class HomeData(
     val sections: List<HomeSection>,
     val fromAccount: Boolean = false,
     val accountRejected: Boolean = false,
+    val accountError: String? = null,
 )
 
 /** User-facing failure with a specific Indonesian reason; the UI shows
@@ -319,7 +320,7 @@ object CookieStore {
             val i = p.indexOf('=')
             if (i <= 0) null else p.substring(0, i).trim() to p.substring(i + 1).trim()
         }.filter { it.first.isNotBlank() && it.second.isNotBlank() }
-            .distinctBy { it.first }
+            .associateBy { it.first }.values.toList()
         if (pairs.none { it.first == "SAPISID" || it.first == "__Secure-3PAPISID" }) return null
         return pairs.joinToString("; ") { "${it.first}=${it.second}" }
     }
@@ -389,7 +390,7 @@ object CookieStore {
                 cachedSession = PageSession(
                     loggedIn = json.optBoolean("loggedIn"),
                     visitorData = json.optString("visitorData").takeIf { it.isNotBlank() && it != "null" },
-                    dataSyncId = json.optString("dataSyncId").takeIf { it.isNotBlank() && it != "null" },
+                    dataSyncId = json.optString("dataSyncId").substringBefore("||").takeIf { it.isNotBlank() && it != "null" },
                     authUser = json.optString("authUser").takeIf { it.isNotBlank() && it != "null" },
                 )
                 return@runCatching json.optString("cookie").takeIf { it.isNotBlank() }
@@ -463,7 +464,7 @@ object CookieStore {
         return PageSession(
             loggedIn = Regex("\"LOGGED_IN\"\\s*:\\s*true").containsMatchIn(page),
             visitorData = cfg("VISITOR_DATA"),
-            dataSyncId = cfg("DATASYNC_ID"),
+            dataSyncId = cfg("DATASYNC_ID")?.substringBefore("||")?.takeIf { it.isNotBlank() },
             authUser = authUser,
         )
     }
@@ -550,6 +551,7 @@ class MusicRepository(context: Context) {
     @Volatile private var sessionSyncedFor: String? = null
     @Volatile private var accountActive = false
     @Volatile private var webDataSyncId: String? = null
+    @Volatile private var lastAuthError: String? = null
 
     /** Root cause build 49: cookie only rode the OkHttp interceptor,
      *  while InnerTubeX session stayed anonymous (cookie/dataSyncId
@@ -618,7 +620,9 @@ class MusicRepository(context: Context) {
         block: suspend () -> T,
     ): Pair<T, Boolean> {
         val first = runCatching { block() }
-        if (first.isSuccess && !empty(first.getOrThrow())) return first.getOrThrow() to false
+        if (first.isSuccess && !empty(first.getOrThrow())) { lastAuthError = null; return first.getOrThrow() to false }
+        lastAuthError = first.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message}" }
+            ?: "hasil akun kosong"
         if (!hasCookie()) return first.getOrThrow() to false
         CookieStore.suppressed = true
         innerTube.cookie = null; innerTube.useLoginForBrowse = false; innerTube.dataSyncId = null
@@ -649,6 +653,7 @@ class MusicRepository(context: Context) {
         return data.copy(
             fromAccount = loggedIn && !servedAnon && accountActive,
             accountRejected = loggedIn && servedAnon,
+            accountError = if (loggedIn && servedAnon) lastAuthError else null,
         )
     }
 

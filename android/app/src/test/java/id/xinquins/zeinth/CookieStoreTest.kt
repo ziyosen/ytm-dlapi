@@ -73,7 +73,7 @@ class CookieStoreTest {
         val s = CookieStore.parsePageSession(page)
         assertTrue(s.loggedIn)
         assertEquals("abc=", s.visitorData)
-        assertEquals("123||456", s.dataSyncId)
+        assertEquals("123", s.dataSyncId)
         assertEquals("0", s.authUser)
     }
 
@@ -90,7 +90,7 @@ class CookieStoreTest {
             "{\"LOGGED_IN\":true,\"VISITOR_DATA\":\"v1\",\"DATASYNC_ID\":\"999||111\",\"SESSION_INDEX\":0}",
         )
         assertTrue(s.loggedIn)
-        assertEquals("999||111", s.dataSyncId)
+        assertEquals("999", s.dataSyncId)
         assertEquals("v1", s.visitorData)
     }
 
