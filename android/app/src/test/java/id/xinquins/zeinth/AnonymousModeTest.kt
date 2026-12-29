@@ -14,7 +14,7 @@ class AnonymousModeTest {
     }
 
     @Test fun anonymousShellIgnoresIdentityFields() {
-        val page = """{"LOGGED_IN":true,"VISITOR_DATA":"abc\u003d","DATASYNC_ID":"123||456","SESSION_INDEX":0,"INNERTUBE_CONTEXT_CLIENT_VERSION":"2.20261229.00.00","INNERTUBE_CONTEXT_HL":"id","INNERTUBE_CONTEXT_GL":"ID"}"""
+        val page = """{"LOGGED_IN":true,"VISITOR_DATA":"abc=","DATASYNC_ID":"123||456","SESSION_INDEX":0,"INNERTUBE_CONTEXT_CLIENT_VERSION":"2.20261229.00.00","INNERTUBE_CONTEXT_HL":"id","INNERTUBE_CONTEXT_GL":"ID"}"""
         val shell = parseAnonymousShell(page)
         assertEquals("abc=", shell.visitorData)
         assertEquals("2.20261229.00.00", shell.clientVersion)
