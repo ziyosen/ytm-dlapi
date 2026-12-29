@@ -10,10 +10,8 @@ class LoginFlowTest {
         // ArchiveTune pattern: ServiceLogin -> music.youtube.com shell,
         // where DATASYNC_ID/VISITOR_DATA are read. Same Google account
         // as regular YouTube.
-        assertEquals(
-            "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com",
-            YOUTUBE_LOGIN_URL,
-        )
+        assertTrue(YOUTUBE_LOGIN_URL.contains("passive=true"))
+        assertTrue(YOUTUBE_LOGIN_URL.contains("service=youtube"))
     }
 
     @Test fun webViewUaCleanedLikeEcho() {
@@ -77,5 +75,25 @@ class CaptureSessionTest {
     @Test fun capturesAuthJarBeforeIdentityReady() {
         assertTrue(shouldCaptureSession("SAPISID=x", session(false, null)))
         assertTrue(shouldCaptureSession("SAPISID=x", null))
+    }
+}
+
+class CaptureGateTest {
+    private val full = "SAPISID=a; SID=b; HSID=c; SSID=d; LOGIN_INFO=e"
+    @Test fun completeJarCapturesImmediately() {
+        assertTrue(shouldCaptureSession(full, null, waitedMs = 0))
+        assertTrue(CookieStore.missingCoreCookies(full).isEmpty())
+    }
+    @Test fun incompleteJarWaitsThenCaptures() {
+        assertFalse(shouldCaptureSession("SAPISID=a", null, waitedMs = 0))
+        assertTrue(shouldCaptureSession("SAPISID=a", null, waitedMs = CAPTURE_GATE_WAIT_MS))
+        assertTrue(shouldCaptureSession("SAPISID=a", null, waitedMs = 0, manual = true))
+    }
+    @Test fun probeClassification() {
+        assertEquals(SessionProbe.VALID, classifySessionProbe(200, """{"logged_in":"1"}"""))
+        assertEquals(SessionProbe.INVALID, classifySessionProbe(401, ""))
+        assertEquals(SessionProbe.INVALID, classifySessionProbe(200, """{"logged_in":"0"}"""))
+        assertEquals(SessionProbe.UNKNOWN, classifySessionProbe(403, ""))
+        assertEquals(SessionProbe.UNKNOWN, classifySessionProbe(200, "{}"))
     }
 }

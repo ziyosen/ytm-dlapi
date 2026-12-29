@@ -474,6 +474,9 @@ object CookieStore {
         val visitorData: String?,
         val dataSyncId: String?,
         val authUser: String?,
+        val clientVersion: String? = null,
+        val hl: String? = null,
+        val gl: String? = null,
     )
 
     internal fun parsePageSession(page: String): PageSession {
@@ -487,7 +490,23 @@ object CookieStore {
             visitorData = cfg("VISITOR_DATA"),
             dataSyncId = cfg("DATASYNC_ID")?.substringBefore("||")?.takeIf { it.isNotBlank() },
             authUser = authUser,
+            clientVersion = cfg("INNERTUBE_CONTEXT_CLIENT_VERSION") ?: cfg("INNERTUBE_CLIENT_VERSION"),
+            hl = cfg("INNERTUBE_CONTEXT_HL"),
+            gl = cfg("INNERTUBE_CONTEXT_GL"),
         )
+    }
+
+    /** Core session cookie names a complete jar carries (BitChord/
+     *  SimpMusic pattern). Names only; values are never logged. */
+    internal fun missingCoreCookies(jar: String): List<String> {
+        val map = parse(jar)
+        val missing = mutableListOf<String>()
+        if (map["SAPISID"].isNullOrBlank() && map["__Secure-3PAPISID"].isNullOrBlank())
+            missing += "SAPISID"
+        listOf("SID", "HSID", "SSID", "LOGIN_INFO").forEach {
+            if (map[it].isNullOrBlank()) missing += it
+        }
+        return missing
     }
 
     internal fun isYouTubeHost(host: String): Boolean =
@@ -519,8 +538,13 @@ object CookieStore {
                     .header("Cookie", cookie)
                     .header("Origin", origin)
                     .header("X-Origin", origin)
-                    .header("Referer", "$origin/")
-                    .header("X-Goog-AuthUser", cachedSession?.authUser ?: "0")
+                    .apply {
+                        if (request.header("Referer") == null) header("Referer", "$origin/")
+                        // Never hardcode AuthUser 0: wrong index = wrong
+                        // account's Beranda/Mix. Send only captured index.
+                        cachedSession?.authUser?.takeIf { it.isNotBlank() }
+                            ?.let { header("X-Goog-AuthUser", it) }
+                    }
                 authorization(cookie, origin, System.currentTimeMillis() / 1000)?.let {
                     builder.header("Authorization", it)
                 }
@@ -558,6 +582,21 @@ internal fun friendlyAuthError(error: Throwable): String {
     }
 }
 
+
+internal const val DESKTOP_UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+enum class SessionProbe { VALID, INVALID, UNKNOWN }
+
+/** FEmusic_home answers 200 for guests; FEmusic_mixed_for_you is
+ *  login-only (SimpMusic pattern). 401 = session rejected. 403 or a
+ *  missing flag is UNKNOWN, never proof to force logout. */
+internal fun classifySessionProbe(status: Int, body: String): SessionProbe = when {
+    status == 401 -> SessionProbe.INVALID
+    status in 200..299 && Regex("\"logged_in\"\\s*:\\s*\"1\"").containsMatchIn(body) -> SessionProbe.VALID
+    status in 200..299 && Regex("\"logged_in\"\\s*:\\s*\"0\"").containsMatchIn(body) -> SessionProbe.INVALID
+    else -> SessionProbe.UNKNOWN
+}
 
 class MusicRepository(context: Context) {
     // Optional cookie interceptor only touches *.youtube.com; no cookie = anonymous.
@@ -601,6 +640,7 @@ class MusicRepository(context: Context) {
     @Volatile private var sessionSyncedFor: String? = null
     @Volatile private var accountActive = false
     @Volatile private var webDataSyncId: String? = null
+    @Volatile private var musicSession: CookieStore.PageSession? = null
     @Volatile private var lastAuthError: String? = null
 
     /** Root cause build 49: cookie only rode the OkHttp interceptor,
@@ -626,6 +666,7 @@ class MusicRepository(context: Context) {
         innerTube.useLoginForBrowse = true
         val stored = CookieStore.loadSession(appContext)
         if (stored != null && !stored.dataSyncId.isNullOrBlank()) {
+            musicSession = stored
             stored.visitorData?.let { innerTube.visitorData = it }
             innerTube.dataSyncId = stored.dataSyncId
             stored.authUser?.let { innerTube.authUser = it }
@@ -636,12 +677,13 @@ class MusicRepository(context: Context) {
         }
         val session = runCatching {
             val page = httpClient.get("https://music.youtube.com/") {
-                header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+                header("User-Agent", DESKTOP_UA)
                 header("Accept-Language", "id-ID")
             }.bodyAsText()
             CookieStore.parsePageSession(page)
         }.getOrNull()
         if (session != null) {
+            musicSession = session
             session.visitorData?.let { innerTube.visitorData = it }
             innerTube.dataSyncId = session.dataSyncId
             session.authUser?.let { innerTube.authUser = it }
@@ -659,8 +701,44 @@ class MusicRepository(context: Context) {
     suspend fun cookieAccountActive(): Boolean {
         if (!hasCookie()) return false
         syncCookieSession(force = true)
-        return accountActive
+        if (!accountActive) return false
+        // Prove it on a login-only endpoint; unknown keeps shell verdict.
+        return when (probeMixedForYou()) {
+            SessionProbe.VALID -> true
+            SessionProbe.INVALID -> {
+                accountActive = false
+                lastAuthError = "sesi akun ditolak YouTube, coba Masuk YouTube lagi"
+                false
+            }
+            SessionProbe.UNKNOWN -> true
+        }
     }
+
+    private suspend fun probeMixedForYou(): SessionProbe = runCatching {
+        val session = musicSession
+        val body = JSONObject()
+            .put("context", JSONObject()
+                .put("client", JSONObject()
+                    .put("clientName", "WEB_REMIX")
+                    .put("clientVersion", session?.clientVersion ?: "1.20241202.01.00")
+                    .put("hl", session?.hl ?: "id").put("gl", session?.gl ?: "ID")
+                    .apply { session?.visitorData?.let { put("visitorData", it) } })
+                .apply {
+                    session?.dataSyncId?.takeIf { it.isNotBlank() }?.let {
+                        put("user", JSONObject().put("onBehalfOfUser", it))
+                    }
+                })
+            .put("browseId", "FEmusic_mixed_for_you")
+        val response = withTimeoutOrNull(15_000) {
+            httpClient.post("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false") {
+                contentType(ContentType.Application.Json)
+                header("User-Agent", DESKTOP_UA)
+                session?.visitorData?.let { header("X-Goog-Visitor-Id", it) }
+                setBody(body.toString())
+            }
+        } ?: return SessionProbe.UNKNOWN
+        classifySessionProbe(response.status.value, response.bodyAsText())
+    }.getOrDefault(SessionProbe.UNKNOWN)
 
     /** Auth first; any failure/empty result retries fully anonymous so
      *  a rejected/expired session never breaks Cari/Beranda/Mix/link.
@@ -750,15 +828,14 @@ class MusicRepository(context: Context) {
         syncCookieSession()
         val account = hasCookie() && accountActive && !CookieStore.suppressed
         val main = runCatching { youtubeMainMix(seed.id, "RD" + seed.id) }
-            .getOrNull()?.takeIf { it.isNotEmpty() }
+            .getOrNull()?.takeIf { it.songs.isNotEmpty() }
         if (main != null) {
-            val songs = if (main.any { it.id == seed.id }) main else listOf(seed) + main
-            return MixResult(songs, mixSourceLabel(true, account, false))
+            // Honest label: account only if www shell itself was logged in.
+            return MixResult(main.songs, mixSourceLabel(true, account && main.accountServed, false))
         }
         val queue = innerTube.watchQueue(videoId = seed.id)
         val raw = queue.items.items.map { it.toSong() }.distinctBy { it.id }
-        val songs = if (raw.any { it.id == seed.id }) raw else listOf(seed) + raw
-        return MixResult(songs, mixSourceLabel(false, account, false))
+        return MixResult(raw, mixSourceLabel(false, account, false))
     }
 
     /** Search box entry point: pasted links resolve to their songs, text searches as before.
@@ -821,15 +898,15 @@ class MusicRepository(context: Context) {
             // 6/25 via WEB_REMIX vs 17/25 via WEB for RDJsg6pqgEChY.
             // RD Mix always WEB generator first, even music.youtube.com
             // links, so the same list does not change by link host.
-            val mainSongs = if (seed != null)
+            val webMix = if (seed != null)
                 runCatching { youtubeMainMix(seed, target.playlistId) }.getOrNull() else null
-            val fromWeb = !mainSongs.isNullOrEmpty()
-            val songs = mainSongs?.takeIf { it.isNotEmpty() }
+            val fromWeb = !webMix?.songs.isNullOrEmpty()
+            val songs = webMix?.songs?.takeIf { it.isNotEmpty() }
                 ?: innerTube.watchQueue(videoId = seed, playlistId = target.playlistId)
                     .items.items.map { it.toSong() }.distinctBy { it.id }
             if (songs.isEmpty()) throw ZeinthException("Mix dari link kosong — coba lagi atau buka Mix dari lagu lain")
             val account = hasCookie() && accountActive && !CookieStore.suppressed
-            val label = mixSourceLabel(fromWeb, account, false)
+            val label = mixSourceLabel(fromWeb, account && (webMix?.accountServed ?: true), false)
             return SearchOutcome(
                 title = "Mix",
                 subtitle = label,
@@ -863,9 +940,10 @@ class MusicRepository(context: Context) {
 
 
     /** YouTube-main Mix panel (WEB client) for youtube.com RD links. */
-    private suspend fun youtubeMainMix(seed: String, playlistId: String): List<Song> {
+    private data class WebMix(val songs: List<Song>, val accountServed: Boolean)
+    private suspend fun youtubeMainMix(seed: String, playlistId: String): WebMix {
         val page = httpClient.get("https://www.youtube.com/watch?v=$seed&list=$playlistId&playnext=1") {
-            header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+            header("User-Agent", DESKTOP_UA)
             header("Accept-Language", "id-ID")
         }.bodyAsText()
         val key = Regex("\"INNERTUBE_API_KEY\":\"([^\"]+)\"").find(page)?.groupValues?.get(1)
@@ -881,14 +959,14 @@ class MusicRepository(context: Context) {
         // that shell is really logged in (never during anon fallback).
         val datasync = if (!CookieStore.suppressed && shell.loggedIn) shell.dataSyncId else null
         val body = JSONObject()
-            .put("context", webContext(visitor, datasync, version))
+            .put("context", webContext(visitor, datasync, version, shell.hl, shell.gl))
             .put("videoId", seed).put("playlistId", playlistId).put("params", "wAEB")
         val json = httpClient.post("https://www.youtube.com/youtubei/v1/next?key=$key&prettyPrint=false") {
             contentType(ContentType.Application.Json)
-            header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+            header("User-Agent", DESKTOP_UA)
             header("Accept-Language", "id-ID")
+            header("Referer", "https://www.youtube.com/watch?v=$seed&list=$playlistId")
             visitor?.let { header("X-Goog-Visitor-Id", it) }
-            if (datasync != null) shell.authUser?.let { header("X-Goog-AuthUser", it.toString()) }
             setBody(body.toString())
         }.bodyAsText()
         val out = mutableListOf<Song>()
@@ -917,13 +995,28 @@ class MusicRepository(context: Context) {
             }
         }
         walk(JSONObject(json))
-        return out.distinctBy { it.id }
+        // One continuation page, original order preserved.
+        val token = Regex("\"continuation\"\\s*:\\s*\"([^\"]+)\"").find(json)?.groupValues?.get(1)
+        if (token != null && out.size < 50) runCatching {
+            val moreBody = JSONObject()
+                .put("context", webContext(visitor, datasync, version, shell.hl, shell.gl))
+                .put("continuation", token)
+            val more = httpClient.post("https://www.youtube.com/youtubei/v1/next?key=$key&prettyPrint=false") {
+                contentType(ContentType.Application.Json)
+                header("User-Agent", DESKTOP_UA)
+                header("Referer", "https://www.youtube.com/watch?v=$seed&list=$playlistId")
+                visitor?.let { header("X-Goog-Visitor-Id", it) }
+                setBody(moreBody.toString())
+            }.bodyAsText()
+            walk(JSONObject(more))
+        }
+        return WebMix(out.distinctBy { it.id }, datasync != null)
     }
 
 
     private suspend fun youtubeWebSession(pageUrl: String): Pair<String, String?> {
         val page = httpClient.get(pageUrl) {
-            header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+            header("User-Agent", DESKTOP_UA)
             header("Accept-Language", "id-ID")
         }.bodyAsText()
         val key = Regex("\"INNERTUBE_API_KEY\":\"([^\"]+)\"").find(page)?.groupValues?.get(1)
@@ -932,10 +1025,13 @@ class MusicRepository(context: Context) {
         return key to visitor
     }
 
-    internal fun webContext(visitor: String?, dataSyncId: String? = webDataSyncId, version: String? = null): JSONObject =
+    internal fun webContext(
+        visitor: String?, dataSyncId: String? = webDataSyncId, version: String? = null,
+        hl: String? = null, gl: String? = null,
+    ): JSONObject =
         JSONObject().put("client", JSONObject()
             .put("clientName", "WEB").put("clientVersion", version ?: "2.20241202.01.00")
-            .put("hl", "id").put("gl", "ID").apply { visitor?.let { put("visitorData", it) } })
+            .put("hl", hl ?: "id").put("gl", gl ?: "ID").apply { visitor?.let { put("visitorData", it) } })
             .apply {
                 dataSyncId?.takeIf { it.isNotBlank() }?.let {
                     put("user", JSONObject().put("onBehalfOfUser", it))
@@ -949,7 +1045,7 @@ class MusicRepository(context: Context) {
         val body = JSONObject().put("context", webContext(visitor)).put("query", query)
         val json = httpClient.post("https://www.youtube.com/youtubei/v1/search?key=$key&prettyPrint=false") {
             contentType(ContentType.Application.Json)
-            header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+            header("User-Agent", DESKTOP_UA)
             header("Accept-Language", "id-ID")
             visitor?.let { header("X-Goog-Visitor-Id", it) }
             setBody(body.toString())

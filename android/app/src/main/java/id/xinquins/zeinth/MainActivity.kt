@@ -908,8 +908,14 @@ private fun AccountSection(language: AppLanguage, onCookieChanged: () -> Unit = 
     fun verify() {
         checking = true
         scope.launch {
-            active = ZeinthGraph.repository.cookieAccountActive()
-            checking = false
+            try {
+                active = ZeinthGraph.repository.cookieAccountActive()
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                active = false
+            } finally {
+                checking = false
+            }
         }
     }
     LaunchedEffect(saved) { if (saved) verify() else active = null }
@@ -1012,7 +1018,9 @@ private fun AccountSection(language: AppLanguage, onCookieChanged: () -> Unit = 
  *  Same Google account as regular YouTube, and the music shell is
  *  where DATASYNC_ID/VISITOR_DATA come from. File access off. */
 internal const val YOUTUBE_LOGIN_URL =
-    "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com"
+    "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&passive=true" +
+        "&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue" +
+        "%26app%3Ddesktop%26hl%3Did%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F"
 
 /** Google's rejected-sign-in landing paths, for a clear fallback. */
 /** Echo pattern: mask the embedded-WebView signature ("; wv" and
@@ -1057,11 +1065,19 @@ internal fun isLoginStalled(lastNavigationMs: Long, nowMs: Long, currentUrl: Str
  *  (or without) that flag, and Bos build 62 only captured after
  *  tapping a song forced another navigation. Polling below retries
  *  on the already-open music page, no tap/close/reopen needed. */
-internal fun shouldCaptureSession(jar: String, session: CookieStore.PageSession?): Boolean =
-    // Echo pattern: SAPISID jar on the music origin is itself the
-    // auth proof; identity may lag in the SPA shell and is then
-    // derived by syncCookieSession from the saved cookie.
-    jar.contains("SAPISID=")
+internal const val CAPTURE_GATE_WAIT_MS = 8_000L
+internal fun shouldCaptureSession(
+    jar: String, session: CookieStore.PageSession?,
+    waitedMs: Long = CAPTURE_GATE_WAIT_MS, manual: Boolean = false,
+): Boolean {
+    if (!jar.contains("SAPISID=") && !jar.contains("__Secure-3PAPISID=")) return false
+    // Soft completeness gate: wait briefly for the full jar, but never
+    // hang login if a core cookie never appears on this origin.
+    if (CookieStore.missingCoreCookies(jar).isEmpty()) return true
+    if (manual || waitedMs >= CAPTURE_GATE_WAIT_MS) return true
+    return session?.loggedIn == true && !session.dataSyncId.isNullOrBlank() &&
+        waitedMs >= CAPTURE_GATE_WAIT_MS / 2
+}
 @Composable
 private fun YouTubeLoginDialog(
     id: Boolean,
@@ -1074,7 +1090,11 @@ private fun YouTubeLoginDialog(
     var lastNavigationMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var stalled by remember { mutableStateOf(false) }
     var captured by remember { mutableStateOf(false) }
-    fun attemptCapture(view: WebView?) {
+    var currentUrl by remember { mutableStateOf<String?>(null) }
+    var sapisidSeenMs by remember { mutableStateOf<Long?>(null) }
+    var rendererGone by remember { mutableStateOf(false) }
+    var webViewGen by remember { mutableStateOf(0) }
+    fun attemptCapture(view: WebView?, manual: Boolean = false) {
         if (captured || view == null) return
         val url = view.url ?: return
         if (!isYouTubeSessionOrigin(url)) return
@@ -1082,7 +1102,10 @@ private fun YouTubeLoginDialog(
             "https://music.youtube.com", "https://www.youtube.com",
         ).mapNotNull { CookieManager.getInstance().getCookie(it) }
             .joinToString("; ")
-        if (!jar.contains("SAPISID=")) return
+        if (!jar.contains("SAPISID=") && !jar.contains("__Secure-3PAPISID=")) return
+        val now = System.currentTimeMillis()
+        if (sapisidSeenMs == null) sapisidSeenMs = now
+        val waited = now - (sapisidSeenMs ?: now)
         view.evaluateJavascript(
             "(function(){try{var c=window.ytcfg||{};var d=Object.assign({},(window.yt&&window.yt.config_)||{},c.data_||{});" +
                 "var g=function(k){try{return c.get?c.get(k):d[k]}catch(e){return d[k]}};" +
@@ -1093,7 +1116,7 @@ private fun YouTubeLoginDialog(
             val page = raw?.trim('"')?.replace("\\\"", "\"").orEmpty()
             val session = page.takeIf { it.isNotBlank() }
                 ?.let { CookieStore.parsePageSession(it) }
-            if (shouldCaptureSession(jar, session)) {
+            if (shouldCaptureSession(jar, session, waited, manual)) {
                 captured = true
                 onLoggedIn(jar, session)
             }
@@ -1192,7 +1215,27 @@ private fun YouTubeLoginDialog(
                         }
                     }
                 }
-                AndroidView(
+                if (rendererGone) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text(
+                            if (id) "Halaman login tertutup sistem. Coba lagi ya."
+                            else "The sign-in page was closed by the system. Please retry.",
+                            color = Muted, fontSize = 13.sp,
+                        )
+                        Button(onClick = { rendererGone = false; webViewGen++ }) {
+                            Text(if (id) "Coba lagi" else "Retry")
+                        }
+                    }
+                } else if (isYouTubeSessionOrigin(currentUrl.orEmpty())) {
+                    // Metrolist pattern: manual finish if capture callback
+                    // never fires on the music SPA.
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                        Button(onClick = { attemptCapture(loginWebView, manual = true) }) {
+                            Text(if (id) "Selesai masuk" else "Complete sign-in")
+                        }
+                    }
+                }
+                if (!rendererGone) androidx.compose.runtime.key(webViewGen) { AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     onRelease = { if (loginWebView === it) loginWebView = null; CookieManager.getInstance().flush(); it.stopLoading(); it.destroy() },
                     factory = { context ->
@@ -1224,15 +1267,29 @@ private fun YouTubeLoginDialog(
                                     if (scheme != "http" && scheme != "https") return true
                                     return !isAllowedLoginHost(request.url.host)
                                 }
+                                override fun onRenderProcessGone(
+                                    view: WebView,
+                                    detail: android.webkit.RenderProcessGoneDetail,
+                                ): Boolean {
+                                    rendererGone = true
+                                    return true
+                                }
                                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                                    currentUrl = url
                                     lastNavigationMs = System.currentTimeMillis()
                                     stalled = false
                                 }
                                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                                    currentUrl = url
                                     lastNavigationMs = System.currentTimeMillis()
                                 }
                                 override fun onPageFinished(view: WebView, url: String) {
+                                    currentUrl = url
                                     lastNavigationMs = System.currentTimeMillis()
+                                    // Persist trust cookies even if app is
+                                    // closed mid-verification.
+                                    if (url.contains("accounts.google.com"))
+                                        CookieManager.getInstance().flush()
                                     if (isLoginBlockedUrl(url)) { blocked = true; return }
                                     attemptCapture(view)
                                 }
@@ -1244,7 +1301,7 @@ private fun YouTubeLoginDialog(
                             loadUrl(YOUTUBE_LOGIN_URL)
                         }
                     },
-                )
+                ) }
             }
         }
     }
