@@ -55,3 +55,24 @@ class LoginStallTest {
         assertFalse(isLoginStalled(t0, t0 + LOGIN_STALL_MS * 4, null))
     }
 }
+
+class CaptureSessionTest {
+    private fun session(loggedIn: Boolean, sync: String?) =
+        CookieStore.PageSession(loggedIn, "visitor", sync, "0")
+
+    @Test fun capturesExistingSessionWithoutLoggedInFlag() {
+        // Bos build 62: straight to music, Beranda stayed anonymous
+        // until a song tap; datasync alone must be enough.
+        assertTrue(shouldCaptureSession("SAPISID=x; HSID=y", session(false, "123")))
+    }
+
+    @Test fun capturesLoggedInWithoutDatasync() {
+        assertTrue(shouldCaptureSession("SAPISID=x", session(true, null)))
+    }
+
+    @Test fun rejectsAnonymousJarOrEmptyIdentity() {
+        assertFalse(shouldCaptureSession("VISITOR=abc", session(true, "123")))
+        assertFalse(shouldCaptureSession("SAPISID=x", session(false, null)))
+        assertFalse(shouldCaptureSession("SAPISID=x", null))
+    }
+}

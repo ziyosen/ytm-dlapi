@@ -1039,6 +1039,15 @@ internal const val LOGIN_STALL_MS = 75_000L
 internal fun isLoginStalled(lastNavigationMs: Long, nowMs: Long, currentUrl: String?): Boolean =
     currentUrl?.contains("accounts.google.com") == true &&
         nowMs - lastNavigationMs >= LOGIN_STALL_MS
+
+/** Capture gate: SAPISID jar plus page identity. Do not require
+ *  LOGGED_IN alone: the music shell can expose DATASYNC_ID before
+ *  (or without) that flag, and Bos build 62 only captured after
+ *  tapping a song forced another navigation. Polling below retries
+ *  on the already-open music page, no tap/close/reopen needed. */
+internal fun shouldCaptureSession(jar: String, session: CookieStore.PageSession?): Boolean =
+    jar.contains("SAPISID=") && session != null &&
+        (session.loggedIn || !session.dataSyncId.isNullOrBlank())
 @Composable
 private fun YouTubeLoginDialog(
     id: Boolean,
@@ -1050,6 +1059,32 @@ private fun YouTubeLoginDialog(
     var loadProgress by remember { mutableStateOf(0) }
     var lastNavigationMs by remember { mutableStateOf(System.currentTimeMillis()) }
     var stalled by remember { mutableStateOf(false) }
+    var captured by remember { mutableStateOf(false) }
+    fun attemptCapture(view: WebView?) {
+        if (captured || view == null) return
+        val url = view.url ?: return
+        if (!isYouTubeSessionOrigin(url)) return
+        val jar = listOf(
+            "https://music.youtube.com", "https://www.youtube.com",
+        ).mapNotNull { CookieManager.getInstance().getCookie(it) }
+            .joinToString("; ")
+        if (!jar.contains("SAPISID=")) return
+        view.evaluateJavascript(
+            "(function(){try{var c=window.ytcfg||{};var d=c.data_||{};" +
+                "var g=function(k){try{return c.get?c.get(k):d[k]}catch(e){return d[k]}};" +
+                "return JSON.stringify({LOGGED_IN:!!g('LOGGED_IN'),VISITOR_DATA:g('VISITOR_DATA')||''," +
+                "DATASYNC_ID:g('DATASYNC_ID')||'',SESSION_INDEX:g('SESSION_INDEX')});}catch(e){return ''}})()",
+        ) { raw ->
+            if (captured) return@evaluateJavascript
+            val page = raw?.trim('"')?.replace("\\\"", "\"").orEmpty()
+            val session = page.takeIf { it.isNotBlank() }
+                ?.let { CookieStore.parsePageSession(it) }
+            if (shouldCaptureSession(jar, session)) {
+                captured = true
+                onLoggedIn(jar, session)
+            }
+        }
+    }
     // Returning from the Google prompt notification must restart the
     // page's JS polling timers, or the 2FA page waits forever.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1068,6 +1103,16 @@ private fun YouTubeLoginDialog(
             delay(5_000)
             val wv = loginWebView ?: continue
             stalled = isLoginStalled(lastNavigationMs, System.currentTimeMillis(), wv.url)
+        }
+    }
+    // Existing-session path: ServiceLogin can land straight on the
+    // music SPA, where onPageFinished fires before ytcfg is ready
+    // (or not again at all). Poll capture until it succeeds so the
+    // user never has to tap a song / close / reopen to be captured.
+    LaunchedEffect(loginWebView) {
+        while (!captured) {
+            delay(1_000)
+            attemptCapture(loginWebView)
         }
     }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -1172,22 +1217,7 @@ private fun YouTubeLoginDialog(
                                 override fun onPageFinished(view: WebView, url: String) {
                                     lastNavigationMs = System.currentTimeMillis()
                                     if (isLoginBlockedUrl(url)) { blocked = true; return }
-                                    if (!isYouTubeSessionOrigin(url)) return
-                                    val jar = listOf(
-                                        "https://music.youtube.com", "https://www.youtube.com",
-                                    ).mapNotNull { CookieManager.getInstance().getCookie(it) }
-                                        .joinToString("; ")
-                                    if (!jar.contains("SAPISID=")) return
-                                    view.evaluateJavascript(
-                                        "(function(){try{var d=(window.ytcfg&&window.ytcfg.data_)||{};" +
-                                            "return JSON.stringify({LOGGED_IN:!!d.LOGGED_IN,VISITOR_DATA:d.VISITOR_DATA||''," +
-                                            "DATASYNC_ID:d.DATASYNC_ID||'',SESSION_INDEX:d.SESSION_INDEX});}catch(e){return ''}})()",
-                                    ) { raw ->
-                                        val page = raw?.trim('"')?.replace("\\\"", "\"").orEmpty()
-                                        val session = page.takeIf { it.isNotBlank() }
-                                            ?.let { CookieStore.parsePageSession(it) }
-                                        if (session?.loggedIn == true) onLoggedIn(jar, session)
-                                    }
+                                    attemptCapture(view)
                                 }
                             }
                             // Do NOT clear cookies (Aura/InnerTune pattern): clearing forced

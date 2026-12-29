@@ -356,6 +356,11 @@ object CookieStore {
      *  encrypted together on this phone only. */
     fun saveLogin(context: Context, rawCookie: String, session: PageSession?): Boolean = runCatching {
         val cookie = normalize(rawCookie) ?: return false
+        // Music shell may give DATASYNC_ID without LOGGED_IN flag;
+        // that identity only exists for a signed-in account.
+        val session = session?.copy(
+            loggedIn = session.loggedIn || !session.dataSyncId.isNullOrBlank(),
+        )
         val json = JSONObject()
             .put("cookie", cookie)
             .put("loggedIn", session?.loggedIn ?: false)
