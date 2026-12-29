@@ -998,7 +998,7 @@ private fun YouTubeLoginDialog(
                                             "return JSON.stringify({LOGGED_IN:!!d.LOGGED_IN,VISITOR_DATA:d.VISITOR_DATA||''," +
                                             "DATASYNC_ID:d.DATASYNC_ID||'',SESSION_INDEX:d.SESSION_INDEX});}catch(e){return ''}})()",
                                     ) { raw ->
-                                        val page = raw?.trim('"')?.replace("\\"", """).orEmpty()
+                                        val page = raw?.trim('"')?.replace("\\\"", "\"").orEmpty()
                                         val session = page.takeIf { it.isNotBlank() }
                                             ?.let { CookieStore.parsePageSession(it) }
                                         if (session?.loggedIn == true) onLoggedIn(jar, session)
