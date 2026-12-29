@@ -23,6 +23,7 @@ import com.metrolist.innertubex.pages.watchQueue
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.request.get
@@ -969,9 +970,16 @@ class MusicRepository(context: Context) {
             if (System.currentTimeMillis() - at < 30 * 60_000L) return stream
         }
         val hints = ContentHints(wantVideo = false, sabrFirst = false)
-        val stream = runCatching { streams.extract(songId, hints) }.getOrNull()
-            ?: runCatching { anonStreams.extract(songId, hints) }.getOrNull()
-            ?: throw IllegalStateException("No playable stream for $songId")
+        // Playback never needs the account. Bos after login: RELA
+        // stuck loading 0:00 - the authenticated extractor ran
+        // first with no timeout, so a hung cookie-bearing request
+        // never reached the anonymous fallback. Anonymous first,
+        // each attempt bounded, account path only as last resort.
+        val stream = withTimeoutOrNull(15_000) {
+            runCatching { anonStreams.extract(songId, hints) }.getOrNull()
+        } ?: withTimeoutOrNull(15_000) {
+            runCatching { streams.extract(songId, hints) }.getOrNull()
+        } ?: throw IllegalStateException("No playable stream for $songId")
         if (resolvedCache.size > 64) resolvedCache.clear()
         resolvedCache[songId] = System.currentTimeMillis() to stream
         return stream
@@ -981,7 +989,7 @@ class MusicRepository(context: Context) {
      *  googlevideo URLs are a common cause of mid-song player errors). */
     fun invalidate(songId: String) { resolvedCache.remove(songId) }
 
-    suspend fun prewarm() = runCatching { streams.prewarm() }
+    suspend fun prewarm() = runCatching { anonStreams.prewarm() }
 
     private fun YTItem.toSongOrNull(): Song? = (this as? SongItem)?.toSong()
 
