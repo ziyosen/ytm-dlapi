@@ -904,7 +904,13 @@ private fun AccountSection(language: AppLanguage, onCookieChanged: () -> Unit = 
             onDismiss = { showLogin = false },
             onLoggedIn = { cookie, session ->
                 showLogin = false
-                if (CookieStore.saveLogin(ctx, cookie, session)) {
+                val captured = CookieStore.saveLogin(ctx, cookie, session)
+                // Amanah: after capture the session exists only in the
+                // encrypted store; wipe the WebView jar/storage copy.
+                CookieManager.getInstance().removeAllCookies(null)
+                CookieManager.getInstance().flush()
+                WebStorage.getInstance().deleteAllData()
+                if (captured) {
                     saved = true
                     onCookieChanged(); verify()
                     message = if (id) "Berhasil masuk. Beranda dimuat ulang, coba Mix lagi."
@@ -1002,6 +1008,14 @@ internal fun cleanWebViewUa(ua: String): String =
 
 internal fun isLoginBlockedUrl(url: String): Boolean =
     url.contains("/signin/rejected") || url.contains("disallowed_useragent")
+
+/** Session capture (evaluateJavascript reading ytcfg) only ever runs on
+ *  YouTube's own music/www origin, never on a Google/intermediate page
+ *  in the login chain (amanah: user sessions must not be spoofable). */
+internal fun isYouTubeSessionOrigin(url: String): Boolean {
+    val host = runCatching { java.net.URI(url).host }.getOrNull() ?: return false
+    return host == "music.youtube.com" || host == "www.youtube.com"
+}
 @Composable
 private fun YouTubeLoginDialog(
     id: Boolean,
@@ -1082,6 +1096,7 @@ private fun YouTubeLoginDialog(
                                 }
                                 override fun onPageFinished(view: WebView, url: String) {
                                     if (isLoginBlockedUrl(url)) { blocked = true; return }
+                                    if (!isYouTubeSessionOrigin(url)) return
                                     val jar = listOf(
                                         "https://music.youtube.com", "https://www.youtube.com",
                                     ).mapNotNull { CookieManager.getInstance().getCookie(it) }
