@@ -930,7 +930,7 @@ private fun AccountSection(language: AppLanguage, onCookieChanged: () -> Unit = 
                 // recognises this device next login (wiping it forced a
                 // fresh slow 2FA every time). Jar is wiped only on
                 // Keluar. Flush so it survives process death.
-                CookieManager.getInstance().flush()
+                flushCookiesAsync()
                 if (captured) {
                     saved = true
                     onCookieChanged(); verify()
@@ -995,7 +995,7 @@ private fun AccountSection(language: AppLanguage, onCookieChanged: () -> Unit = 
                     onClick = {
                         CookieStore.clear(ctx)
                         CookieManager.getInstance().removeAllCookies(null)
-                        CookieManager.getInstance().flush()
+                        flushCookiesAsync()
                         WebStorage.getInstance().deleteAllData()
                         saved = false; active = null; onCookieChanged()
                         message = if (id) "Sudah keluar, sesi dihapus dari HP ini."
@@ -1017,10 +1017,41 @@ private fun AccountSection(language: AppLanguage, onCookieChanged: () -> Unit = 
  *  is what Google rejected as "browser or app may not be secure".
  *  Same Google account as regular YouTube, and the music shell is
  *  where DATASYNC_ID/VISITOR_DATA come from. File access off. */
+// Proven on Bos phone (build 54/62/66): short chain straight to music.
+// Build 67's longer www-signin desktop chain coincided with stuck 2FA.
 internal const val YOUTUBE_LOGIN_URL =
-    "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&passive=true" +
-        "&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue" +
-        "%26app%3Ddesktop%26hl%3Did%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F"
+    "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com%2F"
+
+
+/** CookieManager.flush() does disk I/O and blocks the calling thread
+ *  (kotlin-footguns webview). On Bos's low-RAM phone flushing on the
+ *  main thread froze the 2FA page; always flush in background. */
+private val cookieFlushExecutor =
+    java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "zeinth-cookie-flush").apply { isDaemon = true }
+    }
+internal fun flushCookiesAsync() {
+    runCatching { cookieFlushExecutor.execute { runCatching { CookieManager.getInstance().flush() } } }
+}
+
+/** intent:// deep-links in the Google chain: extract the HTTPS
+ *  browser fallback (ArchiveTune pattern) instead of silently
+ *  stranding the page. Returns null when there is no safe fallback. */
+internal fun intentFallbackUrl(url: String): String? {
+    if (!url.startsWith("intent://", true)) return null
+    val frag = url.substringAfter("#Intent;", "")
+    if (frag.isBlank()) return null
+    for (part in frag.split(';')) {
+        if (part.startsWith("S.browser_fallback_url=")) {
+            val raw = part.removePrefix("S.browser_fallback_url=")
+            val decoded = runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrNull() ?: return null
+            val uri = runCatching { java.net.URI(decoded) }.getOrNull() ?: return null
+            if ((uri.scheme == "https" || uri.scheme == "http") && isAllowedLoginHost(uri.host)) return decoded
+            return null
+        }
+    }
+    return null
+}
 
 /** Google's rejected-sign-in landing paths, for a clear fallback. */
 /** Echo pattern: mask the embedded-WebView signature ("; wv" and
@@ -1070,13 +1101,19 @@ internal fun shouldCaptureSession(
     jar: String, session: CookieStore.PageSession?,
     waitedMs: Long = CAPTURE_GATE_WAIT_MS, manual: Boolean = false,
 ): Boolean {
-    if (!jar.contains("SAPISID=") && !jar.contains("__Secure-3PAPISID=")) return false
-    // Soft completeness gate: wait briefly for the full jar, but never
-    // hang login if a core cookie never appears on this origin.
-    if (CookieStore.missingCoreCookies(jar).isEmpty()) return true
-    if (manual || waitedMs >= CAPTURE_GATE_WAIT_MS) return true
-    return session?.loggedIn == true && !session.dataSyncId.isNullOrBlank() &&
-        waitedMs >= CAPTURE_GATE_WAIT_MS / 2
+    val hasSapisid = jar.contains("SAPISID=") || jar.contains("__Secure-3PAPISID=")
+    if (!hasSapisid) return false
+    // ArchiveTune gate: LOGIN_INFO + a SAPISID variant is a complete
+    // session. Build 67 also demanded SID/HSID/SSID, which may never
+    // be readable from the music/www origin, so capture was held
+    // 4-8s and login felt stuck after Google had already finished.
+    if (jar.contains("LOGIN_INFO=")) return true
+    // Page identity proves the account even if LOGIN_INFO lags.
+    if (session?.loggedIn == true && !session.dataSyncId.isNullOrBlank()) return true
+    if (session?.loggedIn == true) return true
+    if (!session?.dataSyncId.isNullOrBlank()) return true
+    // Last resort only: never hang login waiting for a cookie name.
+    return manual || waitedMs >= CAPTURE_GATE_WAIT_MS
 }
 @Composable
 private fun YouTubeLoginDialog(
@@ -1132,7 +1169,7 @@ private fun YouTubeLoginDialog(
                 loginWebView?.resumeTimers()
             } else if (event == Lifecycle.Event.ON_PAUSE) {
                 // Persist jar before switching to Google notification.
-                CookieManager.getInstance().flush()
+                flushCookiesAsync()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -1168,7 +1205,17 @@ private fun YouTubeLoginDialog(
                     Text(
                         if (id) "Masuk YouTube" else "Sign in to YouTube",
                         fontWeight = FontWeight.Bold, fontSize = 17.sp,
+                        modifier = Modifier.weight(1f),
                     )
+                    // Fixed header slot (Metrolist pattern): manual finish
+                    // is always in the same place, so the WebView layout
+                    // never jumps when reaching YouTube. Enabled only on
+                    // a YouTube origin where capture is allowed.
+                    TextButton(
+                        onClick = { attemptCapture(loginWebView, manual = true) },
+                        enabled = isYouTubeSessionOrigin(currentUrl.orEmpty()),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text(if (id) "Selesai masuk" else "Complete sign-in") }
                 }
                 if (blocked) {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -1226,18 +1273,10 @@ private fun YouTubeLoginDialog(
                             Text(if (id) "Coba lagi" else "Retry")
                         }
                     }
-                } else if (isYouTubeSessionOrigin(currentUrl.orEmpty())) {
-                    // Metrolist pattern: manual finish if capture callback
-                    // never fires on the music SPA.
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                        Button(onClick = { attemptCapture(loginWebView, manual = true) }) {
-                            Text(if (id) "Selesai masuk" else "Complete sign-in")
-                        }
-                    }
                 }
                 if (!rendererGone) androidx.compose.runtime.key(webViewGen) { AndroidView(
                     modifier = Modifier.fillMaxSize(),
-                    onRelease = { if (loginWebView === it) loginWebView = null; CookieManager.getInstance().flush(); it.stopLoading(); it.destroy() },
+                    onRelease = { if (loginWebView === it) loginWebView = null; flushCookiesAsync(); it.stopLoading(); it.destroy() },
                     factory = { context ->
                         WebView(context).apply {
                             loginWebView = this
@@ -1264,7 +1303,12 @@ private fun YouTubeLoginDialog(
                             webViewClient = object : WebViewClient() {
                                 override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
                                     val scheme = request.url.scheme?.lowercase()
-                                    if (scheme != "http" && scheme != "https") return true
+                                    if (scheme != "http" && scheme != "https") {
+                                        // Google chain deep-link: load its HTTPS
+                                        // fallback instead of silently stopping.
+                                        intentFallbackUrl(request.url.toString())?.let { view.loadUrl(it) }
+                                        return true
+                                    }
                                     return !isAllowedLoginHost(request.url.host)
                                 }
                                 override fun onRenderProcessGone(
@@ -1275,6 +1319,7 @@ private fun YouTubeLoginDialog(
                                     return true
                                 }
                                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                                    loadProgress = 0
                                     currentUrl = url
                                     lastNavigationMs = System.currentTimeMillis()
                                     stalled = false
@@ -1289,7 +1334,7 @@ private fun YouTubeLoginDialog(
                                     // Persist trust cookies even if app is
                                     // closed mid-verification.
                                     if (url.contains("accounts.google.com"))
-                                        CookieManager.getInstance().flush()
+                                        flushCookiesAsync()
                                     if (isLoginBlockedUrl(url)) { blocked = true; return }
                                     attemptCapture(view)
                                 }
