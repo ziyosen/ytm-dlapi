@@ -119,7 +119,21 @@ data class Song(
 }
 
 data class HomeSection(val title: String, val songs: List<Song>)
-data class HomeData(val chips: List<Pair<String, String?>>, val sections: List<HomeSection>)
+
+/** fromAccount: shelves really came from the signed-in session.
+ *  accountRejected: a session exists but YouTube refused it, so the
+ *  anonymous fallback served this home (Bos: "Beranda tetap beda" —
+ *  the UI must say so instead of silently showing generic shelves). */
+data class HomeData(
+    val chips: List<Pair<String, String?>>,
+    val sections: List<HomeSection>,
+    val fromAccount: Boolean = false,
+    val accountRejected: Boolean = false,
+)
+
+/** User-facing failure with a specific Indonesian reason; the UI shows
+ *  this message instead of the generic "Ada yang gagal". */
+class ZeinthException(message: String) : Exception(message)
 
 data class Strings(
     val home: String, val search: String, val collection: String, val tagline: String,
@@ -182,7 +196,11 @@ object YouTubeLinkParser {
     private val idRegex = Regex("""[A-Za-z0-9_-]{6,}""")
 
     fun parse(input: String): LinkTarget? {
-        val raw = urlRegex.find(input.trim())?.value?.trimEnd('.', ',', ')', ']', '"', '\'') ?: return null
+        // Shared links may arrive HTML-escaped (&amp;) and carry share
+        // params (si=, playnext=1, feature=share) that must be ignored,
+        // not break the v=/list= extraction (Bos's Mix link, build 54).
+        val cleaned = input.trim().replace("&amp;", "&").replace("&#38;", "&")
+        val raw = urlRegex.find(cleaned)?.value?.trimEnd('.', ',', ')', ']', '"', '\'') ?: return null
         val withScheme = if (raw.startsWith("http", true)) raw else "https://$raw"
         val uri = runCatching { java.net.URI(withScheme) }.getOrNull() ?: return null
         val host = uri.host?.lowercase() ?: return null
@@ -591,26 +609,49 @@ class MusicRepository(context: Context) {
     }
 
     /** Auth first; any failure/empty result retries fully anonymous so
-     *  a rejected/expired session never breaks Cari/Beranda/Mix. */
-    private suspend fun <T> withAnonFallback(empty: (T) -> Boolean, block: suspend () -> T): T {
+     *  a rejected/expired session never breaks Cari/Beranda/Mix/link.
+     *  Returns the value plus whether the anonymous retry served it. */
+    private suspend fun <T> withAnonFallbackTracked(
+        empty: (T) -> Boolean,
+        block: suspend () -> T,
+    ): Pair<T, Boolean> {
         val first = runCatching { block() }
-        if (first.isSuccess && !empty(first.getOrThrow())) return first.getOrThrow()
-        if (!hasCookie()) return first.getOrThrow()
+        if (first.isSuccess && !empty(first.getOrThrow())) return first.getOrThrow() to false
+        if (!hasCookie()) return first.getOrThrow() to false
         CookieStore.suppressed = true
         innerTube.cookie = null; innerTube.useLoginForBrowse = false; innerTube.dataSyncId = null
         try {
-            return block()
+            return block() to true
+        } catch (anonError: Exception) {
+            if (anonError is kotlinx.coroutines.CancellationException) throw anonError
+            val authReason = first.exceptionOrNull()?.message
+            throw ZeinthException(
+                "Sesi akun ditolak YouTube dan jalur anonim juga gagal" +
+                    (anonError.message?.let { ": $it" } ?: "") +
+                    (authReason?.let { " (akun: $it)" } ?: ""),
+            )
         } finally {
             CookieStore.suppressed = false
             sessionSyncedFor = null
         }
     }
 
-    suspend fun home(params: String? = null): HomeData =
-        withAnonFallback(empty = { it.sections.isEmpty() }) { homeInner(params) }
+    private suspend fun <T> withAnonFallback(empty: (T) -> Boolean, block: suspend () -> T): T =
+        withAnonFallbackTracked(empty, block).first
 
-    private suspend fun homeInner(params: String? = null): HomeData {
-        syncCookieSession()
+    suspend fun home(params: String? = null, forceRefresh: Boolean = false): HomeData {
+        val (data, servedAnon) = withAnonFallbackTracked(empty = { it.sections.isEmpty() }) {
+            homeInner(params, forceRefresh)
+        }
+        val loggedIn = hasCookie()
+        return data.copy(
+            fromAccount = loggedIn && !servedAnon && accountActive,
+            accountRejected = loggedIn && servedAnon,
+        )
+    }
+
+    private suspend fun homeInner(params: String? = null, forceRefresh: Boolean = false): HomeData {
+        syncCookieSession(force = forceRefresh)
         val page = innerTube.home(params)
         val sections = page.sections.mapNotNull { section ->
             val songs = section.items.mapNotNull { it.toSongOrNull() }.distinctBy { it.id }
@@ -660,15 +701,23 @@ class MusicRepository(context: Context) {
         return if (songs.any { it.id == seed.id }) songs else listOf(seed) + songs
     }
 
-    /** Search box entry point: pasted links resolve to their songs, text searches as before. */
+    /** Search box entry point: pasted links resolve to their songs, text searches as before.
+     *  Link paths get the same anonymous fallback as Cari/Beranda/Mix:
+     *  build 54 left them unguarded, so a rejected session turned Bos's
+     *  Mix link into "Ada yang gagal" with no retry. */
     suspend fun searchInput(input: String): SearchOutcome {
         val target = YouTubeLinkParser.parse(input)
             ?: return SearchOutcome(songs = search(input.trim()))
+        return withAnonFallback(empty = { it.songs.isEmpty() }) { searchLinkInner(target) }
+    }
+
+    private suspend fun searchLinkInner(target: LinkTarget): SearchOutcome {
+        syncCookieSession()
         return when (target) {
             is LinkTarget.Video -> {
                 val queue = innerTube.watchQueue(videoId = target.videoId)
                 val songs = queue.items.items.map { it.toSong() }.distinctBy { it.id }
-                if (songs.isEmpty()) throw IllegalStateException("Link lagu tidak menghasilkan lagu yang bisa diputar")
+                if (songs.isEmpty()) throw ZeinthException("Link lagu tidak menghasilkan lagu yang bisa diputar")
                 SearchOutcome(
                     title = songs.firstOrNull { it.id == target.videoId }?.title,
                     songs = songs,
@@ -679,7 +728,7 @@ class MusicRepository(context: Context) {
             is LinkTarget.Playlist -> playlistOutcome(target)
             is LinkTarget.Album -> {
                 val page = innerTube.albumPage(target.browseId)
-                    ?: throw IllegalStateException("Album dari link tidak ditemukan")
+                    ?: throw ZeinthException("Album dari link tidak ditemukan")
                 var songs = page.songs.map { it.toSong() }
                 var continuation = page.songsContinuation
                 var guard = 0
@@ -689,7 +738,7 @@ class MusicRepository(context: Context) {
                     continuation = more.continuation
                 }
                 songs = songs.distinctBy { it.id }
-                if (songs.isEmpty()) throw IllegalStateException("Album dari link kosong")
+                if (songs.isEmpty()) throw ZeinthException("Album dari link kosong")
                 SearchOutcome(page.album.title, page.album.artists.joinToString(", ") { it.name }, songs, fromLink = true)
             }
         }
@@ -711,7 +760,7 @@ class MusicRepository(context: Context) {
             val songs = mainSongs?.takeIf { it.isNotEmpty() }
                 ?: innerTube.watchQueue(videoId = seed, playlistId = target.playlistId)
                     .items.items.map { it.toSong() }.distinctBy { it.id }
-            if (songs.isEmpty()) throw IllegalStateException("Mix dari link kosong")
+            if (songs.isEmpty()) throw ZeinthException("Mix dari link kosong — coba lagi atau buka Mix dari lagu lain")
             return SearchOutcome(
                 title = "Mix",
                 songs = songs,
@@ -720,7 +769,7 @@ class MusicRepository(context: Context) {
             )
         }
         val page = innerTube.playlistPage(target.playlistId)
-            ?: throw IllegalStateException("Playlist dari link tidak ditemukan atau privat")
+            ?: throw ZeinthException("Playlist dari link tidak ditemukan atau privat")
         var songs = page.items.items.mapNotNull { it.toSongOrNull() }
         var continuation = page.items.continuation
         var guard = 0
@@ -731,7 +780,7 @@ class MusicRepository(context: Context) {
         }
         // Keep playlist order and duplicates Bos put there; only drop exact repeats from paging overlap.
         songs = songs.distinctBy { it.id }
-        if (songs.isEmpty()) throw IllegalStateException("Playlist dari link kosong")
+        if (songs.isEmpty()) throw ZeinthException("Playlist dari link kosong")
         return SearchOutcome(
             title = page.playlist.title,
             subtitle = page.playlist.author?.name ?: page.countText,

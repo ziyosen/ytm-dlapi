@@ -249,14 +249,17 @@ private fun ZeinthApp() {
     var updateChecking by remember { mutableStateOf(false) }
     var updateMessage by remember { mutableStateOf<String?>(null) }
 
-    fun loadHome(params: String? = null) {
+    fun loadHome(params: String? = null, forceRefresh: Boolean = false) {
         homeJob?.cancel()
         homeLoading = true
         error = null
         homeJob = scope.launch {
-            runCatching { ZeinthGraph.repository.home(params) }
+            runCatching { ZeinthGraph.repository.home(params, forceRefresh) }
                 .onSuccess { home = it }
-                .onFailure { if (it !is kotlinx.coroutines.CancellationException) error = s.error }
+                .onFailure {
+                    if (it !is kotlinx.coroutines.CancellationException)
+                        error = (it as? ZeinthException)?.message ?: s.error
+                }
             homeLoading = false
         }
     }
@@ -459,7 +462,7 @@ private fun ZeinthApp() {
                     loading = homeLoading,
                     error = error,
                     favorites = favorites,
-                    onRetry = { loadHome() },
+                    onRetry = { loadHome(forceRefresh = true) },
                     onChip = { selectedChip = it; loadHome(it) },
                     onPlay = { songs, index -> play(songs, index) },
                     onMix = { startMix(it) },
@@ -480,7 +483,10 @@ private fun ZeinthApp() {
                         searchJob = scope.launch {
                             runCatching { ZeinthGraph.repository.searchInput(query.trim()) }
                                 .onSuccess { outcome = it }
-                                .onFailure { if (it !is kotlinx.coroutines.CancellationException) error = s.error }
+                                .onFailure {
+                                    if (it !is kotlinx.coroutines.CancellationException)
+                                        error = (it as? ZeinthException)?.message ?: s.error
+                                }
                             searching = false
                         }
                     },
@@ -511,7 +517,7 @@ private fun ZeinthApp() {
                     onCheckUpdate = { checkUpdateManual() },
                     updateChecking = updateChecking,
                     updateMessage = updateMessage,
-                    onCookieChanged = { loadHome() },
+                    onCookieChanged = { loadHome(forceRefresh = true) },
                 )
             }
             updateInfo?.let { info ->
@@ -709,6 +715,41 @@ private fun HomeScreen(
 ) {
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
         item { Header(s, language, onLanguage) }
+        // Honest source indicator + force refresh: Bos logged in but
+        // Beranda stayed generic because the anonymous fallback served
+        // it silently (build 54). Say which source this is.
+        if (home != null && !loading) {
+            item(key = "home-source", contentType = "header") {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        when {
+                            home.fromAccount ->
+                                if (language == AppLanguage.ID) "Beranda akun YouTube ✓"
+                                else "Your YouTube account home ✓"
+                            home.accountRejected ->
+                                if (language == AppLanguage.ID)
+                                    "Beranda anonim — sesi akun ditolak, coba Muat ulang"
+                                else "Anonymous home — account session rejected, try Refresh"
+                            else ->
+                                if (language == AppLanguage.ID) "Beranda anonim"
+                                else "Anonymous home"
+                        },
+                        color = if (home.fromAccount) Accent else Muted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    NeuButton(onClick = onRetry) {
+                        Text(
+                            if (language == AppLanguage.ID) "Muat ulang" else "Refresh",
+                            color = Accent, fontWeight = FontWeight.Bold, fontSize = 12.sp,
+                        )
+                    }
+                }
+            }
+        }
         if (loading) {
             item {
                 Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {

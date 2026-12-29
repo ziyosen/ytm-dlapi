@@ -35,6 +35,20 @@ class YouTubeLinkParserTest {
             as LinkTarget.Playlist
         assertFalse(t.fromYouTubeMain)
     }
+    @Test fun bosMixShareLinkWithSiAndPlaynext() {
+        // Bos build 54: watch link carrying list=RD.. plus share params
+        // playnext=1 and si= must resolve to the Mix, not fail.
+        assertEquals(LinkTarget.Playlist("RDJsg6pqgEChY", "Jsg6pqgEChY", true),
+            YouTubeLinkParser.parse(
+                "https://www.youtube.com/watch?v=Jsg6pqgEChY&list=RDJsg6pqgEChY&playnext=1&si=2Rvk8geO5Q5K_ChT"))
+        // Param order flipped and HTML-escaped separators.
+        assertEquals(LinkTarget.Playlist("RDJsg6pqgEChY", "Jsg6pqgEChY", true),
+            YouTubeLinkParser.parse(
+                "https://youtube.com/watch?list=RDJsg6pqgEChY&amp;v=Jsg6pqgEChY&amp;playnext=1&amp;si=abc-DEF_123"))
+        // si= alone never turns a song link into a playlist.
+        assertEquals(LinkTarget.Video("Jsg6pqgEChY"),
+            YouTubeLinkParser.parse("https://youtu.be/Jsg6pqgEChY?si=2Rvk8geO5Q5K_ChT"))
+    }
     @Test fun albumAndRejects() {
         assertEquals(LinkTarget.Album("MPREb_1234567890"),
             YouTubeLinkParser.parse("https://music.youtube.com/browse/MPREb_1234567890"))
