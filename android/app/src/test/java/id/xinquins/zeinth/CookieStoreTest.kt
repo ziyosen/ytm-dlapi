@@ -67,4 +67,19 @@ class CookieStoreTest {
     @Test fun noSapisidNoHash() {
         assertNull(CookieStore.sapisidHash("VISITOR=abc", "https://music.youtube.com", 1L))
     }
+
+    @Test fun parsePageSessionLoggedIn() {
+        val page = """{"LOGGED_IN":true,"VISITOR_DATA":"abc\u003d","DATASYNC_ID":"123||456","SESSION_INDEX":0}"""
+        val s = CookieStore.parsePageSession(page)
+        assertTrue(s.loggedIn)
+        assertEquals("abc=", s.visitorData)
+        assertEquals("123||456", s.dataSyncId)
+        assertEquals("0", s.authUser)
+    }
+
+    @Test fun parsePageSessionAnonymous() {
+        val s = CookieStore.parsePageSession("""{"LOGGED_IN":false,"VISITOR_DATA":"xyz"}""")
+        assertFalse(s.loggedIn)
+        assertNull(s.dataSyncId)
+    }
 }

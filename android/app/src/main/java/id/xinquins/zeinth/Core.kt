@@ -375,6 +375,34 @@ object CookieStore {
         return parts.takeIf { it.isNotEmpty() }?.joinToString(" ")
     }
 
+    /** Session identity YouTube embeds in its own page shell (ytcfg).
+     *  Paste-cookie alone was not enough: WEB_REMIX browse/next only
+     *  honour the account when the InnerTube session also carries
+     *  visitorData + dataSyncId (onBehalfOfUser) + authUser, the same
+     *  trio WebView-login apps capture from the login shell. We read
+     *  them from music.youtube.com using the saved cookie itself, so
+     *  no WebView/password is needed. Values are never logged. */
+    data class PageSession(
+        val loggedIn: Boolean,
+        val visitorData: String?,
+        val dataSyncId: String?,
+        val authUser: String?,
+    )
+
+    internal fun parsePageSession(page: String): PageSession {
+        fun cfg(key: String): String? =
+            Regex("\"$key\"\\s*:\\s*\"([^\"]*)\"").find(page)?.groupValues?.get(1)
+                ?.replace("\\u003d", "=")?.replace("\\u0026", "&")
+                ?.takeIf { it.isNotBlank() }
+        val authUser = Regex("\"SESSION_INDEX\"\\s*:\\s*\"?([0-9]+)").find(page)?.groupValues?.get(1)
+        return PageSession(
+            loggedIn = Regex("\"LOGGED_IN\"\\s*:\\s*true").containsMatchIn(page),
+            visitorData = cfg("VISITOR_DATA"),
+            dataSyncId = cfg("DATASYNC_ID"),
+            authUser = authUser,
+        )
+    }
+
     internal fun isYouTubeHost(host: String): Boolean =
         host == "youtube.com" || host.endsWith(".youtube.com")
 
@@ -454,19 +482,57 @@ class MusicRepository(context: Context) {
 
     fun hasCookie(): Boolean = CookieStore.has(appContext)
 
-    /** Safe account check: asks YouTube Music's own page whether the
-     *  saved cookie is logged in. Reads only the LOGGED_IN flag, never
-     *  logs or returns any cookie/account value. */
-    suspend fun cookieAccountActive(): Boolean = runCatching {
+    @Volatile private var sessionSyncedFor: String? = null
+    @Volatile private var accountActive = false
+    @Volatile private var webDataSyncId: String? = null
+
+    /** Root cause build 49: cookie only rode the OkHttp interceptor,
+     *  while InnerTubeX session stayed anonymous (cookie/dataSyncId
+     *  unset, useLoginForBrowse=false), so browse/next context had no
+     *  onBehalfOfUser and Beranda/Mix stayed generic. Sync the real
+     *  session identity before home/search/Mix. */
+    private suspend fun syncCookieSession(force: Boolean = false) {
+        val cookie = CookieStore.load(appContext)
+        if (cookie == null) {
+            innerTube.cookie = null
+            innerTube.useLoginForBrowse = false
+            innerTube.dataSyncId = null
+            sessionSyncedFor = null; accountActive = false; webDataSyncId = null
+            return
+        }
+        if (!force && sessionSyncedFor == cookie) return
+        innerTube.cookie = cookie
+        innerTube.useLoginForBrowse = true
+        val session = runCatching {
+            val page = httpClient.get("https://music.youtube.com/") {
+                header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+                header("Accept-Language", "id-ID")
+            }.bodyAsText()
+            CookieStore.parsePageSession(page)
+        }.getOrNull()
+        if (session != null) {
+            session.visitorData?.let { innerTube.visitorData = it }
+            innerTube.dataSyncId = session.dataSyncId
+            session.authUser?.let { innerTube.authUser = it }
+            webDataSyncId = session.dataSyncId
+            // Honest indicator: only claim account detected when the
+            // page shell itself says logged in AND gave a dataSyncId.
+            accountActive = session.loggedIn && !session.dataSyncId.isNullOrBlank()
+        } else {
+            accountActive = false
+        }
+        sessionSyncedFor = cookie
+    }
+
+    /** Safe account check; also (re)syncs the InnerTube session. */
+    suspend fun cookieAccountActive(): Boolean {
         if (!hasCookie()) return false
-        val page = httpClient.get("https://music.youtube.com/") {
-            header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
-            header("Accept-Language", "id-ID")
-        }.bodyAsText()
-        Regex("\"LOGGED_IN\"\\s*:\\s*true").containsMatchIn(page)
-    }.getOrDefault(false)
+        syncCookieSession(force = true)
+        return accountActive
+    }
 
     suspend fun home(params: String? = null): HomeData {
+        syncCookieSession()
         val page = innerTube.home(params)
         val sections = page.sections.mapNotNull { section ->
             val songs = section.items.mapNotNull { it.toSongOrNull() }.distinctBy { it.id }
@@ -480,6 +546,7 @@ class MusicRepository(context: Context) {
         // YTM SONGS filter ranks/filters differently (same root cause as
         // the youtube.com Mix mismatch). Use WEB client search first,
         // preserving YouTube's own order; YTM is only a fallback.
+        syncCookieSession()
         val main = runCatching { youtubeMainSearch(query) }.getOrNull()
         if (!main.isNullOrEmpty()) return main
         val page = innerTube.searchPage(query, SearchFilter.SONGS)
@@ -498,6 +565,7 @@ class MusicRepository(context: Context) {
      *  youtube.com Mix Bos compares against, cookie-personalized when a
      *  cookie is saved); YouTube Music watchQueue only as fallback. */
     suspend fun mix(seed: Song): List<Song> {
+        syncCookieSession()
         val main = runCatching { youtubeMainMix(seed.id, "RD" + seed.id) }
             .getOrNull()?.takeIf { it.isNotEmpty() }
         if (main != null) {
@@ -598,15 +666,13 @@ class MusicRepository(context: Context) {
         }.bodyAsText()
         val key = Regex("\"INNERTUBE_API_KEY\":\"([^\"]+)\"").find(page)?.groupValues?.get(1)
             ?: throw IllegalStateException("Kunci YouTube tidak ditemukan")
-        // With a cookie the request is authenticated; carrying the page's
-        // visitorData alongside made YouTube treat Mix as a generic
-        // visitor session. Authenticated Innertube sends no visitorData.
-        val visitor = if (hasCookie()) null else
-            Regex("\"VISITOR_DATA\":\"([^\"]+)\"").find(page)?.groupValues?.get(1)
+        // Authenticated page shell carries the account-linked
+        // visitorData + DATASYNC_ID; both belong in the context
+        // (dropping them made Mix generic despite the cookie).
+        val shell = CookieStore.parsePageSession(page)
+        val visitor = shell.visitorData
         val body = JSONObject()
-            .put("context", JSONObject().put("client", JSONObject()
-                .put("clientName", "WEB").put("clientVersion", "2.20241202.01.00")
-                .put("hl", "id").put("gl", "ID").apply { visitor?.let { put("visitorData", it) } }))
+            .put("context", webContext(visitor, shell.dataSyncId ?: webDataSyncId))
             .put("videoId", seed).put("playlistId", playlistId).put("params", "wAEB")
         val json = httpClient.post("https://www.youtube.com/youtubei/v1/next?key=$key&prettyPrint=false") {
             contentType(ContentType.Application.Json)
@@ -651,15 +717,19 @@ class MusicRepository(context: Context) {
         }.bodyAsText()
         val key = Regex("\"INNERTUBE_API_KEY\":\"([^\"]+)\"").find(page)?.groupValues?.get(1)
             ?: throw IllegalStateException("Kunci YouTube tidak ditemukan")
-        val visitor = if (hasCookie()) null else
-            Regex("\"VISITOR_DATA\":\"([^\"]+)\"").find(page)?.groupValues?.get(1)
+        val visitor = CookieStore.parsePageSession(page).visitorData
         return key to visitor
     }
 
-    private fun webContext(visitor: String?): JSONObject =
+    internal fun webContext(visitor: String?, dataSyncId: String? = webDataSyncId): JSONObject =
         JSONObject().put("client", JSONObject()
             .put("clientName", "WEB").put("clientVersion", "2.20241202.01.00")
             .put("hl", "id").put("gl", "ID").apply { visitor?.let { put("visitorData", it) } })
+            .apply {
+                dataSyncId?.takeIf { it.isNotBlank() }?.let {
+                    put("user", JSONObject().put("onBehalfOfUser", it))
+                }
+            }
 
     /** YouTube-main search (WEB client), order preserved as YouTube ranks it. */
     private suspend fun youtubeMainSearch(query: String): List<Song> {
