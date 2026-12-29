@@ -4,10 +4,10 @@ Aplikasi Android Kotlin native untuk Zeinth Music. Resolver, PO token, dan cache
 
 ## Fitur v0.2
 
-- Beranda, Cari, Koleksi
+- Beranda anonim, Cari, Riwayat, Favorit, Pengaturan
 - Bahasa Indonesia dan English, pilihan tersimpan di perangkat
-- Mix dan Radio dari antrean YouTube Music
-- Lirik, antrean, shuffle, repeat, seek
+- Mix anonim dan antrean YouTube Music
+- Antrean, shuffle, repeat, seek
 - Favorit dan terakhir diputar tersimpan lokal
 - Cache audio perangkat 256 MB dan prefetch satu lagu berikutnya
 - Pencarian menerima link lagu tunggal, playlist, album, dan Mix YouTube/YouTube Music
@@ -28,4 +28,4 @@ Workflow hanya jalan bila `android/**` atau workflow-nya berubah. Push Android p
 
 Aplikasi ini memakai InnerTubeX v0.14.0 yang berlisensi GPL-3.0. Source Zeinth Android didistribusikan dengan GPL-3.0-or-later. Lihat `NOTICE.md`.
 
-Tidak ada cookie Bos atau kredensial apa pun di aplikasi. Login tidak ada di v1.
+Tidak ada login atau kredensial apa pun di aplikasi. Beranda, Cari, dan Mix berjalan anonim; sesi login lama dari build sebelumnya dibersihkan aman dari perangkat saat aplikasi dibuka.

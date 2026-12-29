@@ -24,8 +24,8 @@ android {
         applicationId = "id.xinquins.zeinth"
         minSdk = 24
         targetSdk = 37
-        versionCode = 27
-        versionName = "0.2.17"
+        versionCode = 28
+        versionName = "0.2.18"
     }
 
     splits {

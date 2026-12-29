@@ -2,6 +2,9 @@ package id.xinquins.zeinth
 
 import android.app.Application
 import android.content.Context
+import android.webkit.CookieManager
+import android.webkit.WebStorage
+import java.security.KeyStore
 import com.metrolist.innertubex.InnerTube
 import com.metrolist.innertubex.extraction.ContentHints
 import com.metrolist.innertubex.cipher.PlayerConfigRepository
@@ -23,6 +26,11 @@ import com.metrolist.innertubex.pages.watchQueue
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import io.ktor.client.engine.okhttp.OkHttp
@@ -33,17 +41,6 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
-import android.util.Base64
-import java.security.KeyStore
-import java.security.MessageDigest
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
-import okhttp3.Interceptor
-import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -51,6 +48,7 @@ class ZeinthApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashLog.install(this)
+        LegacySessionCleanup.clear(this)
         ZeinthGraph.init(this)
     }
 }
@@ -124,16 +122,10 @@ data class Song(
 
 data class HomeSection(val title: String, val songs: List<Song>)
 
-/** fromAccount: shelves really came from the signed-in session.
- *  accountRejected: a session exists but YouTube refused it, so the
- *  anonymous fallback served this home (Bos: "Beranda tetap beda" —
- *  the UI must say so instead of silently showing generic shelves). */
+/** Home is always anonymous: Zeinth has no login/account session. */
 data class HomeData(
     val chips: List<Pair<String, String?>>,
     val sections: List<HomeSection>,
-    val fromAccount: Boolean = false,
-    val accountRejected: Boolean = false,
-    val accountError: String? = null,
 )
 
 /** User-facing failure with a specific Indonesian reason; the UI shows
@@ -162,7 +154,7 @@ fun stringsFor(language: AppLanguage): Strings = when (language) {
         "Mix", "Bahasa", "Cache perangkat aktif", "Putar", "Jeda",
         "Berikutnya", "Sebelumnya", "Acak", "Ulangi", "Favorit", "Ada yang gagal",
         "Buat kamu", "Mulai Mix", "Tutup",
-        "Tempel link lagu, playlist, album, atau Mix juga bisa", "Putar semua", "Dari link", "lagu", "Pengaturan",
+        "Tempel link YouTube/Spotify: lagu, playlist, album, Mix", "Putar semua", "Dari link", "lagu", "Pengaturan",
     )
     AppLanguage.EN -> Strings(
         "Home", "Search", "History", "Fast music, straight from your phone",
@@ -172,7 +164,7 @@ fun stringsFor(language: AppLanguage): Strings = when (language) {
         "Mix", "Language", "Device cache on", "Play", "Pause",
         "Next", "Previous", "Shuffle", "Repeat", "Favorite", "Something failed",
         "Made for you", "Start Mix", "Close",
-        "Paste a song, playlist, album, or Mix link too", "Play all", "From link", "songs", "Settings",
+        "Paste a YouTube/Spotify song, playlist, album, or Mix link", "Play all", "From link", "songs", "Settings",
     )
 }
 
@@ -181,6 +173,7 @@ sealed interface LinkTarget {
     data class Video(val videoId: String, val playlistId: String? = null) : LinkTarget
     data class Playlist(val playlistId: String, val videoId: String? = null, val fromYouTubeMain: Boolean = false) : LinkTarget
     data class Album(val browseId: String) : LinkTarget
+    data class Spotify(val kind: String, val id: String) : LinkTarget
 }
 
 data class SearchOutcome(
@@ -192,16 +185,11 @@ data class SearchOutcome(
     val sourceLabel: String? = null,
 )
 
-/** Honest Mix source: account WEB, anonymous, or YTM fallback. */
+/** Honest Mix source: anonymous WEB generator or anonymous YTM fallback. */
 data class MixResult(val songs: List<Song>, val sourceLabel: String)
 
-internal fun mixSourceLabel(fromWeb: Boolean, account: Boolean, anonFallback: Boolean): String = when {
-    anonFallback -> "Mix anonim — sesi akun ditolak/kosong"
-    fromWeb && account -> "Mix akun YouTube ✓"
-    fromWeb -> "Mix anonim"
-    account -> "Mix YouTube Music cadangan (akun)"
-    else -> "Mix YouTube Music cadangan (anonim)"
-}
+internal fun mixSourceLabel(fromWeb: Boolean): String =
+    if (fromWeb) "Mix anonim" else "Mix YouTube Music cadangan (anonim)"
 
 
 /** Mix list prefixes have distinct generators; never rewrite one into
@@ -298,6 +286,117 @@ object YouTubeLinkParser {
     }
 }
 
+/**
+ * Spotify links Bos pastes: open.spotify.com/track|playlist|album/<id>
+ * (also /intl-xx/ and /embed/ forms, ?si= share params) and
+ * spotify:track:<id> URIs. Spotube pattern, written our own way:
+ * Spotify supplies metadata only; playback is matched on YouTube.
+ * No Spotify account, no client secret, nothing stored.
+ */
+object SpotifyLinkParser {
+    private val uriRegex = Regex("""spotify:(track|playlist|album):([A-Za-z0-9]{10,})""", RegexOption.IGNORE_CASE)
+    private val urlRegex = Regex(
+        """(?:https?://)?open\.spotify\.com/(?:intl-[a-z-]+/)?(?:embed/)?(track|playlist|album)/([A-Za-z0-9]{10,})""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    fun parse(input: String): LinkTarget.Spotify? {
+        val cleaned = input.trim().replace("&amp;", "&")
+        uriRegex.find(cleaned)?.let {
+            return LinkTarget.Spotify(it.groupValues[1].lowercase(), it.groupValues[2])
+        }
+        urlRegex.find(cleaned)?.let {
+            return LinkTarget.Spotify(it.groupValues[1].lowercase(), it.groupValues[2])
+        }
+        return null
+    }
+}
+
+data class SpotifyTrack(
+    val title: String,
+    val artist: String,
+    val durationSeconds: Int? = null,
+    val cover: String? = null,
+)
+
+data class SpotifyEntity(
+    val name: String?,
+    val subtitle: String?,
+    val tracks: List<SpotifyTrack>,
+)
+
+/**
+ * Parses Spotify's public embed page __NEXT_DATA__ JSON. The embed
+ * entity carries name/subtitle/coverArt and, for playlist/album, a
+ * trackList (first 100 tracks) of title/subtitle/duration. Pure
+ * function so the shape is unit-tested without network.
+ */
+internal fun parseSpotifyEmbed(html: String): SpotifyEntity? {
+    val json = Regex("""<script id="__NEXT_DATA__"[^>]*>(.*?)</script>""", RegexOption.DOT_MATCHES_ALL)
+        .find(html)?.groupValues?.get(1) ?: return null
+    val root = runCatching { JSONObject(json) }.getOrNull() ?: return null
+    fun findEntity(node: Any?, depth: Int): JSONObject? {
+        if (depth > 8) return null
+        return when (node) {
+            is JSONObject -> {
+                val entity = node.optJSONObject("entity")
+                if (entity != null && (entity.has("trackList") || entity.has("title") || entity.has("name"))) entity
+                else node.keys().asSequence().firstNotNullOfOrNull { findEntity(node.opt(it), depth + 1) }
+            }
+            is JSONArray -> (0 until node.length()).firstNotNullOfOrNull { findEntity(node.opt(it), depth + 1) }
+            else -> null
+        }
+    }
+    val entity = findEntity(root, 0) ?: return null
+    fun coverOf(o: JSONObject?): String? {
+        val sources = o?.optJSONObject("coverArt")?.optJSONArray("sources") ?: return null
+        var best: String? = null
+        for (i in 0 until sources.length()) {
+            val url = sources.optJSONObject(i)?.optString("url")?.takeIf { it.startsWith("https://") }
+            if (url != null) best = url
+        }
+        return best
+    }
+    fun trackOf(o: JSONObject, fallbackCover: String?): SpotifyTrack? {
+        val title = o.optString("title").ifBlank { o.optString("name") }
+        if (title.isBlank()) return null
+        val artist = o.optString("subtitle").ifBlank {
+            val artists = o.optJSONArray("artists")
+            if (artists == null) "" else buildString {
+                for (i in 0 until artists.length()) {
+                    val name = artists.optJSONObject(i)?.optString("name").orEmpty()
+                    if (name.isNotBlank()) { if (isNotEmpty()) append(", "); append(name) }
+                }
+            }
+        }
+        val durationMs = o.optLong("duration", 0L)
+        return SpotifyTrack(
+            title = title,
+            artist = artist.ifBlank { "Spotify" },
+            durationSeconds = (durationMs / 1000).toInt().takeIf { it > 0 },
+            cover = coverOf(o) ?: fallbackCover,
+        )
+    }
+    val entityCover = coverOf(entity)
+    val list = entity.optJSONArray("trackList")
+    val tracks = if (list != null && list.length() > 0) {
+        (0 until list.length()).mapNotNull { list.optJSONObject(it)?.let { t -> trackOf(t, entityCover) } }
+    } else {
+        listOfNotNull(trackOf(entity, entityCover))
+    }
+    if (tracks.isEmpty()) return null
+    return SpotifyEntity(
+        name = entity.optString("name").ifBlank { entity.optString("title") }.takeIf { it.isNotBlank() },
+        subtitle = entity.optString("subtitle").takeIf { it.isNotBlank() },
+        tracks = tracks,
+    )
+}
+
+/** Anonymous access token Spotify embeds in its public pages, if present. */
+internal fun parseSpotifyAnonymousToken(html: String): String? =
+    Regex(""""accessToken"\s*:\s*"([^"]+)"""").find(html)?.groupValues?.get(1)
+        ?.takeIf { it.length > 20 }
+
 /** Love toggle: loved song enters Favorit, tapping love again removes it.
  *  Pure logic so the sync Bos asked for is unit-tested. */
 object FavoriteToggle {
@@ -346,249 +445,47 @@ class LocalStore(context: Context) {
     }
 }
 
-/** Optional manual YouTube cookie: encrypted on this phone only, never sent
- *  to a Zeinth server. Without a cookie the app stays fully anonymous. */
-object CookieStore {
-    private const val PREFS = "zeinth-cookie"
-    private const val KEY_ALIAS = "zeinth-cookie-key"
-    @Volatile private var cached: String? = null
-    @Volatile private var cachedSession: PageSession? = null
-    @Volatile private var loaded = false
-    /** Set during anonymous fallback retry so a rejected session can
-     *  never poison Cari/Beranda/Mix (build 50 "Ada yang gagal"). */
-    @Volatile var suppressed: Boolean = false
-
-    fun has(context: Context): Boolean = load(context) != null
-
-    /** Canonical "k=v; k=v" form: pasted cookies may carry newlines or a
-     *  "Cookie:" prefix, and a raw newline in a header value makes OkHttp
-     *  throw on every YouTube request (that surfaced as "Source error").
-     *  Values may contain '=' and '/' (SAPISID does), so split on the
-     *  first '=' of each ';' pair only. */
-    internal fun normalize(raw: String): String? {
-        val cleaned = raw.replace(Regex("(?i)^\\s*cookie\\s*:"), "")
-            .replace('\r', ' ').replace('\n', ' ')
-        val pairs = cleaned.split(';').mapNotNull { part ->
-            val p = part.trim()
-            val i = p.indexOf('=')
-            if (i <= 0) null else p.substring(0, i).trim() to p.substring(i + 1).trim()
-        }.filter { it.first.isNotBlank() && it.second.isNotBlank() }
-            .associateBy { it.first }.values.toList()
-        if (pairs.none { it.first == "SAPISID" || it.first == "__Secure-3PAPISID" }) return null
-        return pairs.joinToString("; ") { "${it.first}=${it.second}" }
-    }
-
-    internal fun parse(cookie: String): Map<String, String> =
-        cookie.split(';').mapNotNull { part ->
-            val p = part.trim(); val i = p.indexOf('=')
-            if (i <= 0) null else p.substring(0, i).trim() to p.substring(i + 1).trim()
-        }.toMap()
-
-    fun save(context: Context, raw: String): Boolean = runCatching {
-        val cookie = normalize(raw) ?: return false
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
-        val body = cipher.doFinal(cookie.toByteArray(Charsets.UTF_8))
-        val stored = Base64.encodeToString(cipher.iv + body, Base64.NO_WRAP)
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString("cookie", stored).apply()
-        cached = cookie; loaded = true
-        true
-    }.getOrDefault(false)
+/**
+ * One-way cleanup for builds that had YouTube login.
+ *
+ * Bos removed login entirely: no account UI, no stored session, and no
+ * cookie is attached to Beranda/Cari/Mix/playback. On every start this
+ * deletes the old encrypted-session preferences and its Keystore key,
+ * then clears the WebView cookie jar/storage in the background so a
+ * previous Google session cannot linger or be reused. Favorites,
+ * history, language, cache, playback, and update data are untouched.
+ * Idempotent and best-effort: a device without a WebView provider must
+ * still start normally.
+ */
+object LegacySessionCleanup {
+    internal const val PREFS = "zeinth-cookie"
+    internal const val KEY_ALIAS = "zeinth-cookie-key"
 
     fun clear(context: Context) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
-        cached = null; cachedSession = null; loaded = true; suppressed = false
-    }
-
-    /** WebView-login session (ArchiveTune pattern, own code): cookie jar
-     *  plus datasync/visitor/authUser captured from YouTube's own page,
-     *  encrypted together on this phone only. */
-    fun saveLogin(context: Context, rawCookie: String, session: PageSession?): Boolean = runCatching {
-        val cookie = normalize(rawCookie) ?: return false
-        // Music shell may give DATASYNC_ID without LOGGED_IN flag;
-        // that identity only exists for a signed-in account.
-        val session = session?.copy(
-            loggedIn = session.loggedIn || !session.dataSyncId.isNullOrBlank(),
-        )
-        val json = JSONObject()
-            .put("cookie", cookie)
-            .put("loggedIn", session?.loggedIn ?: false)
-            .put("visitorData", session?.visitorData ?: JSONObject.NULL)
-            .put("dataSyncId", session?.dataSyncId ?: JSONObject.NULL)
-            .put("authUser", session?.authUser ?: JSONObject.NULL)
-            .toString()
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
-        val body = cipher.doFinal(json.toByteArray(Charsets.UTF_8))
-        val stored = Base64.encodeToString(cipher.iv + body, Base64.NO_WRAP)
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString("session", stored).remove("cookie").apply()
-        cached = cookie; cachedSession = session; loaded = true; suppressed = false
-        true
-    }.getOrDefault(false)
-
-    fun loadSession(context: Context): PageSession? {
-        load(context)
-        return cachedSession
-    }
-
-    fun load(context: Context): String? {
-        if (loaded) return cached
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        fun decrypt(stored: String): String {
-            val all = Base64.decode(stored, Base64.NO_WRAP)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, all.copyOfRange(0, 12)))
-            return String(cipher.doFinal(all.copyOfRange(12, all.size)), Charsets.UTF_8)
-        }
-        cached = runCatching {
-            prefs.getString("session", null)?.let { stored ->
-                val json = JSONObject(decrypt(stored))
-                cachedSession = PageSession(
-                    loggedIn = json.optBoolean("loggedIn"),
-                    visitorData = json.optString("visitorData").takeIf { it.isNotBlank() && it != "null" },
-                    dataSyncId = json.optString("dataSyncId").substringBefore("||").takeIf { it.isNotBlank() && it != "null" },
-                    authUser = json.optString("authUser").takeIf { it.isNotBlank() && it != "null" },
-                )
-                return@runCatching json.optString("cookie").takeIf { it.isNotBlank() }
-            }
-            // Legacy pasted cookie from builds 45-50 still honoured until
-            // the user logs out; the paste UI itself is gone.
-            prefs.getString("cookie", null)?.let { decrypt(it) }
-        }.getOrNull()
-        loaded = true
-        return cached
-    }
-
-    private fun secretKey(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
-        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        gen.init(
-            KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .build(),
-        )
-        return gen.generateKey()
-    }
-
-    private fun hash(value: String, origin: String, nowSeconds: Long): String {
-        val digest = MessageDigest.getInstance("SHA-1")
-            .digest("$nowSeconds $value $origin".toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        return "${nowSeconds}_$digest"
-    }
-
-    internal fun sapisidHash(cookie: String, origin: String, nowSeconds: Long): String? {
-        val map = parse(cookie)
-        val sapisid = map["SAPISID"] ?: map["__Secure-3PAPISID"] ?: return null
-        return "SAPISIDHASH " + hash(sapisid, origin, nowSeconds)
-    }
-
-    /** Full Authorization like a real browser/ytmusicapi: SAPISIDHASH plus
-     *  the 1P/3P variants. Sending only SAPISIDHASH left www.youtube.com
-     *  treating the request as anonymous, so Mix stayed generic. */
-    internal fun authorization(cookie: String, origin: String, nowSeconds: Long): String? {
-        val map = parse(cookie)
-        val parts = mutableListOf<String>()
-        map["SAPISID"]?.let { parts += "SAPISIDHASH " + hash(it, origin, nowSeconds) }
-        map["__Secure-1PAPISID"]?.let { parts += "SAPISID1PHASH " + hash(it, origin, nowSeconds) }
-        map["__Secure-3PAPISID"]?.let { parts += "SAPISID3PHASH " + hash(it, origin, nowSeconds) }
-        return parts.takeIf { it.isNotEmpty() }?.joinToString(" ")
-    }
-
-    /** Session identity YouTube embeds in its own page shell (ytcfg).
-     *  Paste-cookie alone was not enough: WEB_REMIX browse/next only
-     *  honour the account when the InnerTube session also carries
-     *  visitorData + dataSyncId (onBehalfOfUser) + authUser, the same
-     *  trio WebView-login apps capture from the login shell. We read
-     *  them from music.youtube.com using the saved cookie itself, so
-     *  no WebView/password is needed. Values are never logged. */
-    data class PageSession(
-        val loggedIn: Boolean,
-        val visitorData: String?,
-        val dataSyncId: String?,
-        val authUser: String?,
-        val clientVersion: String? = null,
-        val hl: String? = null,
-        val gl: String? = null,
-    )
-
-    internal fun parsePageSession(page: String): PageSession {
-        fun cfg(key: String): String? =
-            Regex("\"$key\"\\s*:\\s*\"([^\"]*)\"").find(page)?.groupValues?.get(1)
-                ?.replace("\\u003d", "=")?.replace("\\u0026", "&")
-                ?.takeIf { it.isNotBlank() }
-        val authUser = Regex("\"SESSION_INDEX\"\\s*:\\s*\"?([0-9]+)").find(page)?.groupValues?.get(1)
-        return PageSession(
-            loggedIn = Regex("\"LOGGED_IN\"\\s*:\\s*true").containsMatchIn(page),
-            visitorData = cfg("VISITOR_DATA"),
-            dataSyncId = cfg("DATASYNC_ID")?.substringBefore("||")?.takeIf { it.isNotBlank() },
-            authUser = authUser,
-            clientVersion = cfg("INNERTUBE_CONTEXT_CLIENT_VERSION") ?: cfg("INNERTUBE_CLIENT_VERSION"),
-            hl = cfg("INNERTUBE_CONTEXT_HL"),
-            gl = cfg("INNERTUBE_CONTEXT_GL"),
-        )
-    }
-
-    /** Core session cookie names a complete jar carries (BitChord/
-     *  SimpMusic pattern). Names only; values are never logged. */
-    internal fun missingCoreCookies(jar: String): List<String> {
-        val map = parse(jar)
-        val missing = mutableListOf<String>()
-        if (map["SAPISID"].isNullOrBlank() && map["__Secure-3PAPISID"].isNullOrBlank())
-            missing += "SAPISID"
-        // ArchiveTune completeness: LOGIN_INFO + SAPISID variant.
-        // SID/HSID/SSID are Google-domain cookies that may not be
-        // readable from music/www; demanding them held capture 4-8s.
-        if (map["LOGIN_INFO"].isNullOrBlank()) missing += "LOGIN_INFO"
-        return missing
-    }
-
-    internal fun isYouTubeHost(host: String): Boolean =
-        host == "youtube.com" || host.endsWith(".youtube.com")
-
-    /** Origin must match the host: www requests with a music Origin made
-     *  YouTube treat the cookie as anonymous (Mix stayed generic). */
-    internal fun originForHost(host: String): String =
-        if (host == "music.youtube.com") "https://music.youtube.com"
-        else "https://www.youtube.com"
-
-    /** Attaches the cookie only to YouTube hosts; anonymous otherwise. */
-    fun okHttpClient(context: Context): OkHttpClient {
         val app = context.applicationContext
-        return OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
-            val request = chain.request()
-            val cookie = if (suppressed) null else load(app)
-            // Never attach the cookie to the player endpoint: the resolver
-            // uses non-WEB clients there, and cookie+SAPISIDHASH on those
-            // requests broke playback ("Source error") after Bos saved a
-            // cookie. Cookie is for Beranda/search/Mix personalization;
-            // stream resolve stays anonymous, googlevideo gets no cookie.
-            val isPlayer = request.url.encodedPath.contains("/youtubei/v1/player")
-            if (cookie == null || isPlayer || !isYouTubeHost(request.url.host)) {
-                chain.proceed(request)
-            } else {
-                val origin = originForHost(request.url.host)
-                val builder = request.newBuilder()
-                    .header("Cookie", cookie)
-                    .header("Origin", origin)
-                    .header("X-Origin", origin)
-                    .apply {
-                        if (request.header("Referer") == null) header("Referer", "$origin/")
-                        // Never hardcode AuthUser 0: wrong index = wrong
-                        // account's Beranda/Mix. Send only captured index.
-                        cachedSession?.authUser?.takeIf { it.isNotBlank() }
-                            ?.let { header("X-Goog-AuthUser", it) }
-                    }
-                authorization(cookie, origin, System.currentTimeMillis() / 1000)?.let {
-                    builder.header("Authorization", it)
+        // Synchronous: the encrypted session must be gone before any
+        // repository request can be made. commit() (not apply()) so the
+        // deletion is durable even if the process dies right after.
+        runCatching {
+            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit().clear().commit()
+        }
+        runCatching { app.deleteSharedPreferences(PREFS) }
+        runCatching {
+            val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            if (keyStore.containsAlias(KEY_ALIAS)) keyStore.deleteEntry(KEY_ALIAS)
+        }
+        // WebView provider init can be slow on low-RAM phones; the jar is
+        // never read by this build, so clear it off the startup path.
+        // Repeated on each launch until it succeeds.
+        Thread({
+            runCatching {
+                CookieManager.getInstance().removeAllCookies {
+                    runCatching { CookieManager.getInstance().flush() }
                 }
-                chain.proceed(builder.build())
             }
-        }).build()
+            runCatching { WebStorage.getInstance().deleteAllData() }
+        }, "zeinth-session-cleanup").apply { isDaemon = true }.start()
     }
 }
 
@@ -598,25 +495,24 @@ object ZeinthGraph {
     // Lazy: Application.onCreate must stay light so the first frame is not delayed
     // by Ktor/InnerTube construction. First access happens from UI work, not startup.
     val store: LocalStore by lazy { LocalStore(appContext) }
-    val repository: MusicRepository by lazy { MusicRepository(appContext) }
+    val repository: MusicRepository by lazy { MusicRepository() }
 
     fun init(context: Context) {
         if (!::appContext.isInitialized) appContext = context.applicationContext
     }
 }
 
-/** Short user-facing reason; never dump a raw stack-style message
- *  (build 58 showed Bos a full Ktor serialization paragraph). */
-internal fun friendlyAuthError(error: Throwable): String {
+/** Short user-facing reason; never dump a raw stack-style message. */
+internal fun friendlyError(error: Throwable): String {
     val msg = error.message.orEmpty()
     return when {
         msg.contains("prepare request body") || msg.contains("ContentNegotiation") ->
-            "gagal menyiapkan permintaan akun, coba Muat ulang"
+            "gagal menyiapkan permintaan, coba Muat ulang"
         msg.contains("401") || msg.contains("403") ->
-            "sesi akun ditolak YouTube, coba Masuk YouTube lagi"
+            "permintaan anonim ditolak YouTube, coba Muat ulang"
         error is java.io.IOException -> "jaringan bermasalah, coba Muat ulang"
         else -> msg.lineSequence().firstOrNull()?.take(100)?.takeIf { it.isNotBlank() }
-            ?: "sesi akun bermasalah, coba Muat ulang"
+            ?: "ada yang bermasalah, coba Muat ulang"
     }
 }
 
@@ -624,30 +520,44 @@ internal fun friendlyAuthError(error: Throwable): String {
 internal const val DESKTOP_UA =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-enum class SessionProbe { VALID, INVALID, UNKNOWN }
+/** Anonymous page-shell fields only. Identity fields that may be
+ *  present in YouTube's page are deliberately never parsed/stored. */
+internal data class AnonymousShell(
+    val visitorData: String?,
+    val clientVersion: String?,
+    val hl: String?,
+    val gl: String?,
+)
 
-/** FEmusic_home answers 200 for guests; FEmusic_mixed_for_you is
- *  login-only (SimpMusic pattern). 401 = session rejected. 403 or a
- *  missing flag is UNKNOWN, never proof to force logout. */
-internal fun classifySessionProbe(status: Int, body: String): SessionProbe = when {
-    status == 401 -> SessionProbe.INVALID
-    status in 200..299 && Regex("\"logged_in\"\\s*:\\s*\"1\"").containsMatchIn(body) -> SessionProbe.VALID
-    status in 200..299 && Regex("\"logged_in\"\\s*:\\s*\"0\"").containsMatchIn(body) -> SessionProbe.INVALID
-    else -> SessionProbe.UNKNOWN
+internal fun parseAnonymousShell(page: String): AnonymousShell {
+    fun cfg(key: String): String? =
+        Regex("\"$key\"\s*:\s*\"([^\"]*)\"").find(page)?.groupValues?.get(1)
+            ?.replace("\u003d", "=")?.replace("\u0026", "&")
+            ?.takeIf { it.isNotBlank() }
+    return AnonymousShell(
+        visitorData = cfg("VISITOR_DATA"),
+        clientVersion = cfg("INNERTUBE_CONTEXT_CLIENT_VERSION") ?: cfg("INNERTUBE_CLIENT_VERSION"),
+        hl = cfg("INNERTUBE_CONTEXT_HL"),
+        gl = cfg("INNERTUBE_CONTEXT_GL"),
+    )
 }
 
-class MusicRepository(context: Context) {
-    // Optional cookie interceptor only touches *.youtube.com; no cookie = anonymous.
-    // InnerTubeX v0.14.0: its anonymous client installs ContentNegotiation
-    // itself, but its authenticated client is httpClient.config{...} and
-    // inherits ours. Without the plugin here every logged-in typed body
-    // (BrowseBody home, NextBody Mix, SearchBody) dies client-side with
-    // "Fail to prepare request body ... Kotlin reflection is not
-    // available" before anything is sent (Bos build 58 screenshot), so
-    // Beranda silently fell back anonymous. Install it exactly like
-    // InnerTubeX's own anonymous client does.
+
+internal fun webContext(
+    visitor: String?, version: String? = null,
+    hl: String? = null, gl: String? = null,
+): JSONObject =
+    JSONObject().put("client", JSONObject()
+        .put("clientName", "WEB").put("clientVersion", version ?: "2.20241202.01.00")
+        .put("hl", hl ?: "id").put("gl", gl ?: "ID").apply { visitor?.let { put("visitorData", it) } })
+
+
+class MusicRepository {
+    // Anonymous only. No login, no stored cookie, and no Authorization
+    // header is ever attached. ContentNegotiation is still installed
+    // exactly like InnerTubeX's own client so typed InnerTube bodies
+    // (home/search/Mix/link) serialize correctly.
     private val httpClient = HttpClient(OkHttp) {
-        engine { preconfigured = CookieStore.okHttpClient(context) }
         install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
     }
     private val innerTube = InnerTube(httpClient = httpClient)
@@ -664,165 +574,20 @@ class MusicRepository(context: Context) {
         )
     }
     private val streams = extractor(httpClient)
-    // Fully anonymous twin: if anything cookie-related ever breaks a
-    // resolve, playback falls back here instead of failing the song.
+    // Second fully anonymous extractor: playback keeps a fallback path
+    // without ever needing an account session.
     private val anonStreams by lazy {
         extractor(HttpClient(OkHttp) {
             install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
         })
     }
-    private val appContext = context.applicationContext
 
-    fun hasCookie(): Boolean = CookieStore.has(appContext)
-
-    @Volatile private var sessionSyncedFor: String? = null
-    @Volatile private var accountActive = false
-    @Volatile private var webDataSyncId: String? = null
-    @Volatile private var musicSession: CookieStore.PageSession? = null
-    @Volatile private var lastAuthError: String? = null
-
-    /** Root cause build 49: cookie only rode the OkHttp interceptor,
-     *  while InnerTubeX session stayed anonymous (cookie/dataSyncId
-     *  unset, useLoginForBrowse=false), so browse/next context had no
-     *  onBehalfOfUser and Beranda/Mix stayed generic. Sync the real
-     *  session identity before home/search/Mix. */
-    private suspend fun syncCookieSession(force: Boolean = false) {
-        if (CookieStore.suppressed) {
-            innerTube.cookie = null; innerTube.useLoginForBrowse = false; innerTube.dataSyncId = null
-            return
-        }
-        val cookie = CookieStore.load(appContext)
-        if (cookie == null) {
-            innerTube.cookie = null
-            innerTube.useLoginForBrowse = false
-            innerTube.dataSyncId = null
-            sessionSyncedFor = null; accountActive = false; webDataSyncId = null
-            return
-        }
-        if (!force && sessionSyncedFor == cookie) return
-        innerTube.cookie = cookie
-        innerTube.useLoginForBrowse = true
-        val stored = CookieStore.loadSession(appContext)
-        if (stored != null && !stored.dataSyncId.isNullOrBlank()) {
-            musicSession = stored
-            stored.visitorData?.let { innerTube.visitorData = it }
-            innerTube.dataSyncId = stored.dataSyncId
-            stored.authUser?.let { innerTube.authUser = it }
-            webDataSyncId = stored.dataSyncId
-            accountActive = true
-            sessionSyncedFor = cookie
-            return
-        }
-        val session = runCatching {
-            val page = httpClient.get("https://music.youtube.com/") {
-                header("User-Agent", DESKTOP_UA)
-                header("Accept-Language", "id-ID")
-            }.bodyAsText()
-            CookieStore.parsePageSession(page)
-        }.getOrNull()
-        if (session != null) {
-            musicSession = session
-            session.visitorData?.let { innerTube.visitorData = it }
-            innerTube.dataSyncId = session.dataSyncId
-            session.authUser?.let { innerTube.authUser = it }
-            webDataSyncId = session.dataSyncId
-            // Honest indicator: only claim account detected when the
-            // page shell itself says logged in AND gave a dataSyncId.
-            accountActive = session.loggedIn && !session.dataSyncId.isNullOrBlank()
-        } else {
-            accountActive = false
-        }
-        sessionSyncedFor = cookie
-    }
-
-    /** Safe account check; also (re)syncs the InnerTube session. */
-    suspend fun cookieAccountActive(): Boolean {
-        if (!hasCookie()) return false
-        syncCookieSession(force = true)
-        if (!accountActive) return false
-        // Prove it on a login-only endpoint; unknown keeps shell verdict.
-        return when (probeMixedForYou()) {
-            SessionProbe.VALID -> true
-            SessionProbe.INVALID -> {
-                accountActive = false
-                lastAuthError = "sesi akun ditolak YouTube, coba Masuk YouTube lagi"
-                false
-            }
-            SessionProbe.UNKNOWN -> true
-        }
-    }
-
-    private suspend fun probeMixedForYou(): SessionProbe = runCatching {
-        val session = musicSession
-        val body = JSONObject()
-            .put("context", JSONObject()
-                .put("client", JSONObject()
-                    .put("clientName", "WEB_REMIX")
-                    .put("clientVersion", session?.clientVersion ?: "1.20241202.01.00")
-                    .put("hl", session?.hl ?: "id").put("gl", session?.gl ?: "ID")
-                    .apply { session?.visitorData?.let { put("visitorData", it) } })
-                .apply {
-                    session?.dataSyncId?.takeIf { it.isNotBlank() }?.let {
-                        put("user", JSONObject().put("onBehalfOfUser", it))
-                    }
-                })
-            .put("browseId", "FEmusic_mixed_for_you")
-        val response = withTimeoutOrNull(15_000) {
-            httpClient.post("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false") {
-                contentType(ContentType.Application.Json)
-                header("User-Agent", DESKTOP_UA)
-                session?.visitorData?.let { header("X-Goog-Visitor-Id", it) }
-                setBody(body.toString())
-            }
-        } ?: return SessionProbe.UNKNOWN
-        classifySessionProbe(response.status.value, response.bodyAsText())
-    }.getOrDefault(SessionProbe.UNKNOWN)
-
-    /** Auth first; any failure/empty result retries fully anonymous so
-     *  a rejected/expired session never breaks Cari/Beranda/Mix/link.
-     *  Returns the value plus whether the anonymous retry served it. */
-    private suspend fun <T> withAnonFallbackTracked(
-        empty: (T) -> Boolean,
-        block: suspend () -> T,
-    ): Pair<T, Boolean> {
-        val first = runCatching { block() }
-        if (first.isSuccess && !empty(first.getOrThrow())) { lastAuthError = null; return first.getOrThrow() to false }
-        lastAuthError = first.exceptionOrNull()?.let { friendlyAuthError(it) }
-            ?: "hasil akun kosong"
-        if (!hasCookie()) return first.getOrThrow() to false
-        CookieStore.suppressed = true
-        innerTube.cookie = null; innerTube.useLoginForBrowse = false; innerTube.dataSyncId = null
-        try {
-            return block() to true
-        } catch (anonError: Exception) {
-            if (anonError is kotlinx.coroutines.CancellationException) throw anonError
-            throw ZeinthException(
-                "Sesi akun ditolak YouTube dan jalur anonim juga gagal: " +
-                    friendlyAuthError(anonError),
-            )
-        } finally {
-            CookieStore.suppressed = false
-            sessionSyncedFor = null
-        }
-    }
-
-    private suspend fun <T> withAnonFallback(empty: (T) -> Boolean, block: suspend () -> T): T =
-        withAnonFallbackTracked(empty, block).first
-
-    suspend fun home(params: String? = null, forceRefresh: Boolean = false): HomeData {
-        val (data, servedAnon) = withAnonFallbackTracked(empty = { it.sections.isEmpty() }) {
-            homeInner(params, forceRefresh)
-        }
-        val loggedIn = hasCookie()
-        return data.copy(
-            fromAccount = loggedIn && !servedAnon && accountActive,
-            accountRejected = loggedIn && servedAnon,
-            accountError = if (loggedIn && servedAnon) lastAuthError else null,
-        )
-    }
+    suspend fun home(params: String? = null, forceRefresh: Boolean = false): HomeData =
+        homeInner(params, forceRefresh)
 
     private suspend fun homeInner(params: String? = null, forceRefresh: Boolean = false): HomeData {
-        syncCookieSession(force = forceRefresh)
+        // forceRefresh is kept for the UI retry path; anonymous home has
+        // no session to resync.
         val page = innerTube.home(params)
         val sections = page.sections.mapNotNull { section ->
             val songs = section.items.mapNotNull { it.toSongOrNull() }.distinctBy { it.id }
@@ -831,15 +596,13 @@ class MusicRepository(context: Context) {
         return HomeData(page.chips.map { it.title to it.params }, sections)
     }
 
-    suspend fun search(query: String): List<Song> =
-        withAnonFallback(empty = { it.isEmpty() }) { searchInner(query) }
+    suspend fun search(query: String): List<Song> = searchInner(query)
 
     private suspend fun searchInner(query: String): List<Song> {
         // Bos compares against YouTube main search, not YouTube Music:
         // YTM SONGS filter ranks/filters differently (same root cause as
         // the youtube.com Mix mismatch). Use WEB client search first,
         // preserving YouTube's own order; YTM is only a fallback.
-        syncCookieSession()
         val main = runCatching { youtubeMainSearch(query) }.getOrNull()
         if (!main.isNullOrEmpty()) return main
         val page = innerTube.searchPage(query, SearchFilter.SONGS)
@@ -854,44 +617,181 @@ class MusicRepository(context: Context) {
         return songs.distinctBy { it.id }
     }
 
-    /** Mix button: YouTube-main WEB Mix first (same generator as the
-     *  youtube.com Mix Bos compares against, cookie-personalized when a
-     *  cookie is saved); YouTube Music watchQueue only as fallback. */
+    /** Mix button: anonymous YouTube-main WEB Mix first (same generator
+     *  family as the youtube.com Mix Bos compares against, but without
+     *  any account personalization); YouTube Music watchQueue fallback. */
     suspend fun mix(seed: Song): MixResult {
-        val (inner, servedAnon) = withAnonFallbackTracked(empty = { it.songs.isEmpty() }) { mixInner(seed) }
-        return if (servedAnon) inner.copy(sourceLabel = mixSourceLabel(true, false, true)) else inner
-    }
-
-    private suspend fun mixInner(seed: Song): MixResult {
-        syncCookieSession()
-        val account = hasCookie() && accountActive && !CookieStore.suppressed
         val main = runCatching { youtubeMainMix(seed.id, "RDAMVM" + seed.id) }
-            .getOrNull()?.takeIf { it.songs.isNotEmpty() }
-        if (main != null) {
-            // Honest label: account only if www shell itself was logged in.
-            return MixResult(main.songs, mixSourceLabel(true, account && main.accountServed, false))
-        }
+            .getOrNull()?.takeIf { it.isNotEmpty() }
+        if (main != null) return MixResult(main, mixSourceLabel(true))
         val queue = innerTube.watchQueue(videoId = seed.id)
         val raw = queue.items.items.map { it.toSong() }.distinctBy { it.id }
-        return MixResult(raw, mixSourceLabel(false, account, false))
+        return MixResult(raw, mixSourceLabel(false))
     }
 
-    /** Search box entry point: pasted links resolve to their songs, text searches as before.
-     *  Link paths get the same anonymous fallback as Cari/Beranda/Mix:
-     *  build 54 left them unguarded, so a rejected session turned Bos's
-     *  Mix link into "Ada yang gagal" with no retry. */
+    /** Search box entry point: pasted links resolve anonymously to
+     *  their songs; plain text searches as before. */
     suspend fun searchInput(input: String): SearchOutcome {
+        SpotifyLinkParser.parse(input)?.let { return spotifyOutcome(it) }
         val target = YouTubeLinkParser.parse(input)
-            ?: return SearchOutcome(songs = search(input.trim()))
-        val (outcome, servedAnon) = withAnonFallbackTracked(empty = { it.songs.isEmpty() }) { searchLinkInner(target) }
-        return if (servedAnon && outcome.sourceLabel != null)
-            outcome.copy(sourceLabel = mixSourceLabel(true, false, true),
-                subtitle = mixSourceLabel(true, false, true))
-        else outcome
+            ?: return spotifySearchOutcome(input.trim())
+        return searchLinkInner(target)
+    }
+
+    /**
+     * Plain-text search via Spotify's catalog first (Spotube pattern:
+     * Spotify metadata, YouTube playback), matched track by track.
+     * Uses only the anonymous token from Spotify's public embed page;
+     * if that route is unavailable, falls back to YouTube search so
+     * Cari never breaks. The source is labelled honestly.
+     */
+    private suspend fun spotifySearchOutcome(query: String): SearchOutcome {
+        val tracks = runCatching { spotifyCatalogSearch(query) }.getOrNull().orEmpty()
+        if (tracks.isNotEmpty()) {
+            val songs = matchSpotifyTracks(tracks)
+            if (songs.isNotEmpty()) {
+                return SearchOutcome(
+                    title = "Spotify",
+                    subtitle = "Hasil Spotify • diputar dari YouTube",
+                    songs = songs,
+                    fromLink = true,
+                    sourceLabel = "Spotify",
+                )
+            }
+        }
+        return SearchOutcome(songs = search(query))
+    }
+
+    private var spotifyToken: Pair<Long, String>? = null
+
+    private suspend fun spotifyAnonymousToken(): String? {
+        spotifyToken?.let { (at, token) ->
+            if (System.currentTimeMillis() - at < 25 * 60_000L) return token
+        }
+        // Any public embed page carries an anonymous session token.
+        val html = httpClient.get("https://open.spotify.com/embed/playlist/37i9dQZF1DXcBWIGoYBM5M") {
+            header("User-Agent", DESKTOP_UA)
+            header("Accept-Language", "id-ID")
+        }.bodyAsText()
+        val token = parseSpotifyAnonymousToken(html) ?: return null
+        spotifyToken = System.currentTimeMillis() to token
+        return token
+    }
+
+    private suspend fun spotifyCatalogSearch(query: String): List<SpotifyTrack> {
+        val token = spotifyAnonymousToken() ?: return emptyList()
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        val json = httpClient.get(
+            "https://api.spotify.com/v1/search?q=$encoded&type=track&limit=20&market=ID",
+        ) {
+            header("Authorization", "Bearer $token")
+            header("Accept-Language", "id-ID")
+        }.bodyAsText()
+        val items = JSONObject(json).optJSONObject("tracks")?.optJSONArray("items")
+            ?: return emptyList()
+        return (0 until items.length()).mapNotNull { i ->
+            val item = items.optJSONObject(i) ?: return@mapNotNull null
+            val title = item.optString("name").takeIf { it.isNotBlank() }
+                ?: return@mapNotNull null
+            val artists = item.optJSONArray("artists")
+            val artist = if (artists == null) "Spotify" else buildString {
+                for (j in 0 until artists.length()) {
+                    val name = artists.optJSONObject(j)?.optString("name").orEmpty()
+                    if (name.isNotBlank()) { if (isNotEmpty()) append(", "); append(name) }
+                }
+            }.ifBlank { "Spotify" }
+            val images = item.optJSONObject("album")?.optJSONArray("images")
+            val cover = images?.optJSONObject(0)?.optString("url")
+                ?.takeIf { it.startsWith("https://") }
+            SpotifyTrack(
+                title = title,
+                artist = artist,
+                durationSeconds = (item.optLong("duration_ms", 0L) / 1000).toInt().takeIf { it > 0 },
+                cover = cover,
+            )
+        }
+    }
+
+    /** Spotify track/playlist/album link via the public embed page. */
+    private suspend fun spotifyOutcome(target: LinkTarget.Spotify): SearchOutcome {
+        val html = httpClient.get("https://open.spotify.com/embed/${target.kind}/${target.id}") {
+            header("User-Agent", DESKTOP_UA)
+            header("Accept-Language", "id-ID")
+        }.bodyAsText()
+        val entity = parseSpotifyEmbed(html)
+            ?: throw ZeinthException("Link Spotify tidak terbaca — pastikan playlist/lagunya publik")
+        val songs = matchSpotifyTracks(entity.tracks.take(100))
+        if (songs.isEmpty()) throw ZeinthException("Lagu Spotify tidak ketemu pasangannya di YouTube")
+        val kindLabel = when (target.kind) {
+            "track" -> "Lagu Spotify"
+            "album" -> "Album Spotify"
+            else -> "Playlist Spotify"
+        }
+        val capped = if (entity.tracks.size >= 100) " • 100 lagu pertama" else ""
+        return SearchOutcome(
+            title = entity.name ?: kindLabel,
+            subtitle = listOfNotNull(entity.subtitle, "$kindLabel • diputar dari YouTube$capped")
+                .joinToString(" • "),
+            songs = songs,
+            fromLink = true,
+            sourceLabel = "Spotify",
+        )
+    }
+
+    /**
+     * Match Spotify metadata to playable YouTube songs, in order, with
+     * bounded parallelism so a 100-track playlist does not fire 100
+     * searches at once. Spotify title/artist/cover are kept (Spotube
+     * pattern); only the playable id comes from YouTube.
+     */
+    private suspend fun matchSpotifyTracks(tracks: List<SpotifyTrack>): List<Song> = coroutineScope {
+        val gate = Semaphore(6)
+        tracks.map { track ->
+            async {
+                gate.withPermit {
+                    withTimeoutOrNull(20_000) {
+                        runCatching { matchSpotifyTrack(track) }.getOrNull()
+                    }
+                }
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    private suspend fun matchSpotifyTrack(track: SpotifyTrack): Song? {
+        val page = innerTube.searchPage("${track.artist} ${track.title}", SearchFilter.SONGS)
+        val candidates = page.items.mapNotNull { it.toSongOrNull() }
+        if (candidates.isEmpty()) return null
+        fun norm(s: String) = s.lowercase().replace(Regex("[^a-z0-9 ]"), " ")
+            .split(' ').filter { it.length > 2 }.toSet()
+        val wantTitle = norm(track.title)
+        val wantArtist = norm(track.artist)
+        val best = candidates.maxByOrNull { song ->
+            var score = 0
+            score += norm(song.title).intersect(wantTitle).size * 3
+            score += norm(song.artist).intersect(wantArtist).size * 2
+            val want = track.durationSeconds
+            val got = song.durationSeconds
+            if (want != null && got != null) {
+                val diff = kotlin.math.abs(want - got)
+                score += when {
+                    diff <= 3 -> 5
+                    diff <= 8 -> 3
+                    diff <= 20 -> 1
+                    else -> -4
+                }
+            }
+            score
+        } ?: return null
+        return Song(
+            id = best.id,
+            title = track.title,
+            artist = track.artist,
+            thumbnail = track.cover ?: best.thumbnail,
+            durationSeconds = track.durationSeconds ?: best.durationSeconds,
+        )
     }
 
     private suspend fun searchLinkInner(target: LinkTarget): SearchOutcome {
-        syncCookieSession()
         return when (target) {
             is LinkTarget.Video -> {
                 val queue = innerTube.watchQueue(videoId = target.videoId)
@@ -905,6 +805,7 @@ class MusicRepository(context: Context) {
                 )
             }
             is LinkTarget.Playlist -> playlistOutcome(target)
+            is LinkTarget.Spotify -> spotifyOutcome(target)
             is LinkTarget.Album -> {
                 val page = innerTube.albumPage(target.browseId)
                     ?: throw ZeinthException("Album dari link tidak ditemukan")
@@ -932,16 +833,12 @@ class MusicRepository(context: Context) {
             // PlaylistId sent exactly as pasted; prefix never rewritten.
             // WEB generator first (youtube.com Mix), watchQueue fallback.
             val webMix = runCatching { youtubeMainMix(seed, target.playlistId) }.getOrNull()
-            val fromWeb = !webMix?.songs.isNullOrEmpty()
-            val songs = webMix?.songs?.takeIf { it.isNotEmpty() }
+            val fromWeb = !webMix.isNullOrEmpty()
+            val songs = webMix?.takeIf { it.isNotEmpty() }
                 ?: innerTube.watchQueue(videoId = seed, playlistId = target.playlistId)
                     .items.items.map { it.toSong() }.distinctBy { it.id }
             if (songs.isEmpty()) throw ZeinthException("Mix dari link kosong — coba lagi atau buka Mix dari lagu lain")
-            val account = hasCookie() && accountActive && !CookieStore.suppressed
-            // Honest label: account only when the www shell itself was
-            // logged in; a YTM fallback never claims WEB account Mix.
-            val label = mixSourceLabel(fromWeb, account && (webMix?.accountServed == true), false) +
-                " • " + mixKindLabel(target.playlistId)
+            val label = mixSourceLabel(fromWeb) + " • " + mixKindLabel(target.playlistId)
             return SearchOutcome(
                 title = mixKindLabel(target.playlistId),
                 subtitle = label,
@@ -974,8 +871,7 @@ class MusicRepository(context: Context) {
 
 
     /** YouTube-main Mix panel (WEB client) for youtube.com RD links. */
-    private data class WebMix(val songs: List<Song>, val accountServed: Boolean)
-    private suspend fun youtubeMainMix(seed: String?, playlistId: String): WebMix {
+    private suspend fun youtubeMainMix(seed: String?, playlistId: String): List<Song> {
         val shellUrl = if (seed != null)
             "https://www.youtube.com/watch?v=$seed&list=$playlistId&playnext=1"
         else "https://www.youtube.com/playlist?list=$playlistId"
@@ -985,18 +881,11 @@ class MusicRepository(context: Context) {
         }.bodyAsText()
         val key = Regex("\"INNERTUBE_API_KEY\":\"([^\"]+)\"").find(page)?.groupValues?.get(1)
             ?: throw IllegalStateException("Kunci YouTube tidak ditemukan")
-        // Authenticated page shell carries the account-linked
-        // visitorData + DATASYNC_ID; both belong in the context
-        // (dropping them made Mix generic despite the cookie).
-        val shell = CookieStore.parsePageSession(page)
+        val shell = parseAnonymousShell(page)
         val visitor = shell.visitorData
-        val version = Regex("\"INNERTUBE_CONTEXT_CLIENT_VERSION\":\"([^\"]+)\"")
-            .find(page)?.groupValues?.get(1)
-        // Visitor+datasync from the SAME www shell; onBehalf only when
-        // that shell is really logged in (never during anon fallback).
-        val datasync = if (!CookieStore.suppressed && shell.loggedIn) shell.dataSyncId else null
+        val version = shell.clientVersion
         val body = JSONObject()
-            .put("context", webContext(visitor, datasync, version, shell.hl, shell.gl))
+            .put("context", webContext(visitor, version, shell.hl, shell.gl))
             .apply { if (seed != null) put("videoId", seed) }
             .put("playlistId", playlistId).put("params", "wAEB")
         val json = httpClient.post("https://www.youtube.com/youtubei/v1/next?key=$key&prettyPrint=false") {
@@ -1037,7 +926,7 @@ class MusicRepository(context: Context) {
         val token = Regex("\"continuation\"\\s*:\\s*\"([^\"]+)\"").find(json)?.groupValues?.get(1)
         if (token != null && out.size < 50) runCatching {
             val moreBody = JSONObject()
-                .put("context", webContext(visitor, datasync, version, shell.hl, shell.gl))
+                .put("context", webContext(visitor, version, shell.hl, shell.gl))
                 .put("continuation", token)
             val more = httpClient.post("https://www.youtube.com/youtubei/v1/next?key=$key&prettyPrint=false") {
                 contentType(ContentType.Application.Json)
@@ -1048,38 +937,25 @@ class MusicRepository(context: Context) {
             }.bodyAsText()
             walk(JSONObject(more))
         }
-        return WebMix(out.distinctBy { it.id }, datasync != null)
+        return out.distinctBy { it.id }
     }
 
 
-    private suspend fun youtubeWebSession(pageUrl: String): Pair<String, String?> {
+    private suspend fun youtubeWebShell(pageUrl: String): Pair<String, String?> {
         val page = httpClient.get(pageUrl) {
             header("User-Agent", DESKTOP_UA)
             header("Accept-Language", "id-ID")
         }.bodyAsText()
         val key = Regex("\"INNERTUBE_API_KEY\":\"([^\"]+)\"").find(page)?.groupValues?.get(1)
             ?: throw IllegalStateException("Kunci YouTube tidak ditemukan")
-        val visitor = CookieStore.parsePageSession(page).visitorData
+        val visitor = parseAnonymousShell(page).visitorData
         return key to visitor
     }
-
-    internal fun webContext(
-        visitor: String?, dataSyncId: String? = webDataSyncId, version: String? = null,
-        hl: String? = null, gl: String? = null,
-    ): JSONObject =
-        JSONObject().put("client", JSONObject()
-            .put("clientName", "WEB").put("clientVersion", version ?: "2.20241202.01.00")
-            .put("hl", hl ?: "id").put("gl", gl ?: "ID").apply { visitor?.let { put("visitorData", it) } })
-            .apply {
-                dataSyncId?.takeIf { it.isNotBlank() }?.let {
-                    put("user", JSONObject().put("onBehalfOfUser", it))
-                }
-            }
 
     /** YouTube-main search (WEB client), order preserved as YouTube ranks it. */
     private suspend fun youtubeMainSearch(query: String): List<Song> {
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
-        val (key, visitor) = youtubeWebSession("https://www.youtube.com/results?search_query=$encoded")
+        val (key, visitor) = youtubeWebShell("https://www.youtube.com/results?search_query=$encoded")
         val body = JSONObject().put("context", webContext(visitor)).put("query", query)
         val json = httpClient.post("https://www.youtube.com/youtubei/v1/search?key=$key&prettyPrint=false") {
             contentType(ContentType.Application.Json)
@@ -1140,11 +1016,9 @@ class MusicRepository(context: Context) {
             if (System.currentTimeMillis() - at < 30 * 60_000L) return stream
         }
         val hints = ContentHints(wantVideo = false, sabrFirst = false)
-        // Playback never needs the account. Bos after login: RELA
-        // stuck loading 0:00 - the authenticated extractor ran
-        // first with no timeout, so a hung cookie-bearing request
-        // never reached the anonymous fallback. Anonymous first,
-        // each attempt bounded, account path only as last resort.
+        // Playback is anonymous. Each extractor attempt is bounded so a
+        // hung request cannot strand the song at 0:00; the second
+        // anonymous extractor is only a transient-failure fallback.
         val stream = withTimeoutOrNull(15_000) {
             runCatching { anonStreams.extract(songId, hints) }.getOrNull()
         } ?: withTimeoutOrNull(15_000) {

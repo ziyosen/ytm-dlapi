@@ -12,8 +12,6 @@ import androidx.compose.foundation.border
 import androidx.compose.ui.draw.shadow
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,16 +39,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import android.os.Message
-import android.webkit.CookieManager
-import android.webkit.WebChromeClient
-import android.webkit.WebSettings
-import android.webkit.WebStorage
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
@@ -84,7 +72,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -368,7 +355,7 @@ private fun ZeinthApp() {
     // cannot pop up by itself when returning to Cari or Riwayat.
     LaunchedEffect(tabName, showNowPlaying) { focusManager.clearFocus(force = true) }
     // Bos: typing in WhatsApp then returning must not restore the search/
-    // cookie field focus (and its keyboard). Clear focus on every resume;
+    // search field focus (and its keyboard). Clear focus on every resume;
     // keyboard then only appears when Bos taps a field himself.
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -523,7 +510,6 @@ private fun ZeinthApp() {
                     onCheckUpdate = { checkUpdateManual() },
                     updateChecking = updateChecking,
                     updateMessage = updateMessage,
-                    onCookieChanged = { loadHome(forceRefresh = true) },
                 )
             }
             updateInfo?.let { info ->
@@ -730,9 +716,8 @@ private fun HomeScreen(
 ) {
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
         item { Header(s, language, onLanguage) }
-        // Honest source indicator + force refresh: Bos logged in but
-        // Beranda stayed generic because the anonymous fallback served
-        // it silently (build 54). Say which source this is.
+        // Honest source indicator + force refresh: no login exists, so
+        // Beranda is always anonymous and must say so.
         if (home != null && !loading) {
             item(key = "home-source", contentType = "header") {
                 Row(
@@ -740,19 +725,8 @@ private fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        when {
-                            home.fromAccount ->
-                                if (language == AppLanguage.ID) "Beranda akun YouTube ✓"
-                                else "Your YouTube account home ✓"
-                            home.accountRejected ->
-                                if (language == AppLanguage.ID)
-                                    "Beranda anonim — sesi ditolak: ${home.accountError ?: "coba Muat ulang"}"
-                                else "Anonymous home — account session rejected, try Refresh"
-                            else ->
-                                if (language == AppLanguage.ID) "Beranda anonim"
-                                else "Anonymous home"
-                        },
-                        color = if (home.fromAccount) Accent else Muted,
+                        if (language == AppLanguage.ID) "Beranda anonim" else "Anonymous home",
+                        color = Muted,
                         fontSize = 12.sp,
                         modifier = Modifier.weight(1f),
                     )
@@ -890,468 +864,6 @@ private fun SearchScreen(
 }
 
 
-/** Optional YouTube account in Pengaturan (ArchiveTune pattern, own
- *  code): login in a WebView on youtube.com, capture cookie jar +
- *  datasync/visitor/authUser automatically. No paste-cookie, no
- *  password ever reaches Zeinth; logged out = fully anonymous. */
-@Composable
-private fun AccountSection(language: AppLanguage, onCookieChanged: () -> Unit = {}) {
-    val ctx = LocalContext.current
-    val id = language == AppLanguage.ID
-    var saved by remember { mutableStateOf(CookieStore.has(ctx)) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    var checking by remember { mutableStateOf(false) }
-    var active by remember { mutableStateOf<Boolean?>(null) }
-    var showLogin by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    fun verify() {
-        checking = true
-        scope.launch {
-            try {
-                active = ZeinthGraph.repository.cookieAccountActive()
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                active = false
-            } finally {
-                checking = false
-            }
-        }
-    }
-    LaunchedEffect(saved) { if (saved) verify() else active = null }
-    if (showLogin) {
-        YouTubeLoginDialog(
-            id = id,
-            onDismiss = { showLogin = false },
-            onLoggedIn = { cookie, session ->
-                showLogin = false
-                val captured = CookieStore.saveLogin(ctx, cookie, session)
-                // Bos choice 2026-12-29: keep the WebView jar so Google
-                // recognises this device next login (wiping it forced a
-                // fresh slow 2FA every time). Jar is wiped only on
-                // Keluar. Flush so it survives process death.
-                flushCookiesAsync()
-                if (captured) {
-                    saved = true
-                    onCookieChanged(); verify()
-                    message = if (id) "Berhasil masuk. Beranda dimuat ulang, coba Mix lagi."
-                    else "Signed in. Home reloaded, try Mix again."
-                } else {
-                    message = if (id) "Login belum terbaca, coba lagi ya."
-                    else "Login was not captured, please try again."
-                }
-            },
-        )
-    }
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).neuRaised(20).padding(horizontal = 16.dp, vertical = 6.dp)) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                .clickable { expanded = !expanded }
-                .padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(if (id) "Akun YouTube" else "YouTube account", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Text(
-                    when {
-                        checking && id -> "Opsional • mengecek akun…"
-                        checking -> "Optional • checking account…"
-                        saved && active == true && id -> "Opsional • akun terdeteksi ✓"
-                        saved && active == true -> "Optional • account detected ✓"
-                        saved && active == false && id -> "Opsional • tersimpan, akun belum terdeteksi"
-                        saved && active == false -> "Optional • saved, account not detected yet"
-                        saved && id -> "Opsional • tersimpan di perangkat ini"
-                        saved -> "Optional • saved on this device"
-                        id -> "Opsional • belum masuk"
-                        else -> "Optional • not signed in"
-                    },
-                    color = if (saved) Accent else Muted, fontSize = 12.sp,
-                )
-            }
-            Icon(
-                if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                contentDescription = if (id) "Buka tutup akun" else "Expand account",
-                tint = Accent,
-            )
-        }
-        if (expanded) {
-            Text(
-                if (id) "Opsional. Masuk dengan akun YouTube kamu agar Beranda, pencarian, dan Mix makin sesuai seleramu. Sesi tersimpan aman di perangkat ini dan tidak dikirim ke server kami"
-                else "Optional. Sign in with your YouTube account so Home, search, and Mix match your taste better. The session is stored safely on this device and never sent to our server",
-                color = Muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp),
-            )
-            Text(
-                if (id) "Risiko: akun bisa kena batasan YouTube. Boleh tidak masuk, aplikasi tetap jalan anonim."
-                else "Risk: YouTube may restrict the account. You may stay signed out; the app stays anonymous.",
-                color = Muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp),
-            )
-            Row(Modifier.padding(bottom = 10.dp)) {
-                Button(
-                    onClick = { showLogin = true },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text(if (id) "Masuk YouTube" else "Sign in to YouTube") }
-                Spacer(Modifier.width(10.dp))
-                TextButton(
-                    onClick = {
-                        CookieStore.clear(ctx)
-                        CookieManager.getInstance().removeAllCookies(null)
-                        flushCookiesAsync()
-                        WebStorage.getInstance().deleteAllData()
-                        saved = false; active = null; onCookieChanged()
-                        message = if (id) "Sudah keluar, sesi dihapus dari HP ini."
-                        else "Signed out, session removed from this phone."
-                    },
-                    enabled = saved,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text(if (id) "Keluar" else "Sign out") }
-            }
-        }
-        message?.let { Text(it, color = Muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp)) }
-    }
-}
-
-/** ArchiveTune/InnerTune login pattern (own code): start at Google
- *  ServiceLogin continuing to music.youtube.com, with the WebView's
- *  DEFAULT user agent. Build 53 used a desktop Windows UA on
- *  www.youtube.com; that mismatch (Android WebView claiming Windows)
- *  is what Google rejected as "browser or app may not be secure".
- *  Same Google account as regular YouTube, and the music shell is
- *  where DATASYNC_ID/VISITOR_DATA come from. File access off. */
-// Proven on Bos phone (build 54/62/66): short chain straight to music.
-// Build 67's longer www-signin desktop chain coincided with stuck 2FA.
-internal const val YOUTUBE_LOGIN_URL =
-    "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fmusic.youtube.com%2F"
-
-
-/** CookieManager.flush() does disk I/O and blocks the calling thread
- *  (kotlin-footguns webview). On Bos's low-RAM phone flushing on the
- *  main thread froze the 2FA page; always flush in background. */
-private val cookieFlushExecutor =
-    java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-        Thread(r, "zeinth-cookie-flush").apply { isDaemon = true }
-    }
-internal fun flushCookiesAsync() {
-    runCatching { cookieFlushExecutor.execute { runCatching { CookieManager.getInstance().flush() } } }
-}
-
-/** intent:// deep-links in the Google chain: extract the HTTPS
- *  browser fallback (ArchiveTune pattern) instead of silently
- *  stranding the page. Returns null when there is no safe fallback. */
-internal fun intentFallbackUrl(url: String): String? {
-    if (!url.startsWith("intent://", true)) return null
-    val frag = url.substringAfter("#Intent;", "")
-    if (frag.isBlank()) return null
-    for (part in frag.split(';')) {
-        if (part.startsWith("S.browser_fallback_url=")) {
-            val raw = part.removePrefix("S.browser_fallback_url=")
-            val decoded = runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrNull() ?: return null
-            val uri = runCatching { java.net.URI(decoded) }.getOrNull() ?: return null
-            if ((uri.scheme == "https" || uri.scheme == "http") && isAllowedLoginHost(uri.host)) return decoded
-            return null
-        }
-    }
-    return null
-}
-
-/** Google's rejected-sign-in landing paths, for a clear fallback. */
-/** Echo pattern: mask the embedded-WebView signature ("; wv" and
- *  "Version/x.y") so Google 2FA runs like a real browser and does
- *  not crawl/reject. */
-internal fun cleanWebViewUa(ua: String): String =
-    ua.replace("; wv", "").replace(Regex("Version/\\d+\\.\\d+\\s*"), "")
-
-internal fun isLoginBlockedUrl(url: String): Boolean =
-    url.contains("/signin/rejected") || url.contains("disallowed_useragent")
-
-/** Session capture (evaluateJavascript reading ytcfg) only ever runs on
- *  YouTube's own music/www origin, never on a Google/intermediate page
- *  in the login chain (amanah: user sessions must not be spoofable). */
-internal fun isYouTubeSessionOrigin(url: String): Boolean {
-    val host = runCatching { java.net.URI(url).host }.getOrNull() ?: return false
-    return host == "music.youtube.com" || host == "www.youtube.com"
-}
-
-/** Hosts the Google sign-in chain may navigate through (Echo pattern).
- *  Build <=60 silently blocked googleapis/googlevideo/g.co navigations,
- *  which can strand the 2FA challenge page mid-redirect. */
-internal fun isAllowedLoginHost(host: String?): Boolean {
-    val h = host?.lowercase() ?: return false
-    if (h == "g.co") return true
-    return listOf(
-        "google.com", "youtube.com", "gstatic.com",
-        "googleusercontent.com", "googleapis.com", "googlevideo.com",
-    ).any { h == it || h.endsWith(".$it") }
-}
-
-/** 2FA stall watchdog: Google prompt page polls in-page; if no
- *  navigation happens for this long on accounts.google.com the user
- *  gets a reload/anonymous escape instead of waiting forever. */
-internal const val LOGIN_STALL_MS = 75_000L
-internal fun isLoginStalled(lastNavigationMs: Long, nowMs: Long, currentUrl: String?): Boolean =
-    currentUrl?.contains("accounts.google.com") == true &&
-        nowMs - lastNavigationMs >= LOGIN_STALL_MS
-
-/** Capture gate: SAPISID jar plus page identity. Do not require
- *  LOGGED_IN alone: the music shell can expose DATASYNC_ID before
- *  (or without) that flag, and Bos build 62 only captured after
- *  tapping a song forced another navigation. Polling below retries
- *  on the already-open music page, no tap/close/reopen needed. */
-internal const val CAPTURE_GATE_WAIT_MS = 8_000L
-internal fun shouldCaptureSession(
-    jar: String, session: CookieStore.PageSession?,
-    waitedMs: Long = CAPTURE_GATE_WAIT_MS, manual: Boolean = false,
-): Boolean {
-    val hasSapisid = jar.contains("SAPISID=") || jar.contains("__Secure-3PAPISID=")
-    if (!hasSapisid) return false
-    // ArchiveTune gate: LOGIN_INFO + a SAPISID variant is a complete
-    // session. Build 67 also demanded SID/HSID/SSID, which may never
-    // be readable from the music/www origin, so capture was held
-    // 4-8s and login felt stuck after Google had already finished.
-    if (jar.contains("LOGIN_INFO=")) return true
-    // Page identity proves the account even if LOGIN_INFO lags.
-    if (session?.loggedIn == true && !session.dataSyncId.isNullOrBlank()) return true
-    if (session?.loggedIn == true) return true
-    if (!session?.dataSyncId.isNullOrBlank()) return true
-    // Last resort only: never hang login waiting for a cookie name.
-    return manual || waitedMs >= CAPTURE_GATE_WAIT_MS
-}
-@Composable
-private fun YouTubeLoginDialog(
-    id: Boolean,
-    onDismiss: () -> Unit,
-    onLoggedIn: (String, CookieStore.PageSession?) -> Unit,
-) {
-    var blocked by remember { mutableStateOf(false) }
-    var loginWebView by remember { mutableStateOf<WebView?>(null) }
-    var loadProgress by remember { mutableStateOf(0) }
-    var lastNavigationMs by remember { mutableStateOf(System.currentTimeMillis()) }
-    var stalled by remember { mutableStateOf(false) }
-    var captured by remember { mutableStateOf(false) }
-    var currentUrl by remember { mutableStateOf<String?>(null) }
-    var sapisidSeenMs by remember { mutableStateOf<Long?>(null) }
-    var rendererGone by remember { mutableStateOf(false) }
-    var webViewGen by remember { mutableStateOf(0) }
-    fun attemptCapture(view: WebView?, manual: Boolean = false) {
-        if (captured || view == null) return
-        val url = view.url ?: return
-        if (!isYouTubeSessionOrigin(url)) return
-        val jar = listOf(
-            "https://music.youtube.com", "https://www.youtube.com",
-        ).mapNotNull { CookieManager.getInstance().getCookie(it) }
-            .joinToString("; ")
-        if (!jar.contains("SAPISID=") && !jar.contains("__Secure-3PAPISID=")) return
-        val now = System.currentTimeMillis()
-        if (sapisidSeenMs == null) sapisidSeenMs = now
-        val waited = now - (sapisidSeenMs ?: now)
-        view.evaluateJavascript(
-            "(function(){try{var c=window.ytcfg||{};var d=Object.assign({},(window.yt&&window.yt.config_)||{},c.data_||{});" +
-                "var g=function(k){try{return c.get?c.get(k):d[k]}catch(e){return d[k]}};" +
-                "return JSON.stringify({LOGGED_IN:!!g('LOGGED_IN'),VISITOR_DATA:g('VISITOR_DATA')||''," +
-                "DATASYNC_ID:g('DATASYNC_ID')||'',SESSION_INDEX:g('SESSION_INDEX')});}catch(e){return ''}})()",
-        ) { raw ->
-            if (captured) return@evaluateJavascript
-            val page = raw?.trim('"')?.replace("\\\"", "\"").orEmpty()
-            val session = page.takeIf { it.isNotBlank() }
-                ?.let { CookieStore.parsePageSession(it) }
-            if (shouldCaptureSession(jar, session, waited, manual)) {
-                captured = true
-                onLoggedIn(jar, session)
-            }
-        }
-    }
-    // Returning from the Google prompt notification must restart the
-    // page's JS polling timers, or the 2FA page waits forever.
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, loginWebView) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                loginWebView?.onResume()
-                loginWebView?.resumeTimers()
-            } else if (event == Lifecycle.Event.ON_PAUSE) {
-                // Persist jar before switching to Google notification.
-                flushCookiesAsync()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-    LaunchedEffect(loginWebView) {
-        while (true) {
-            delay(5_000)
-            val wv = loginWebView ?: continue
-            stalled = isLoginStalled(lastNavigationMs, System.currentTimeMillis(), wv.url)
-        }
-    }
-    // Existing-session path: ServiceLogin can land straight on the
-    // music SPA, where onPageFinished fires before ytcfg is ready
-    // (or not again at all). Poll capture until it succeeds so the
-    // user never has to tap a song / close / reopen to be captured.
-    LaunchedEffect(loginWebView) {
-        while (!captured) {
-            delay(1_000)
-            attemptCapture(loginWebView)
-        }
-    }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = Bg) {
-            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(52.dp)) {
-                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = if (id) "Tutup" else "Close", modifier = Modifier.size(30.dp))
-                    }
-                    Text(
-                        if (id) "Masuk YouTube" else "Sign in to YouTube",
-                        fontWeight = FontWeight.Bold, fontSize = 17.sp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    // Fixed header slot (Metrolist pattern): manual finish
-                    // is always in the same place, so the WebView layout
-                    // never jumps when reaching YouTube. Enabled only on
-                    // a YouTube origin where capture is allowed.
-                    TextButton(
-                        onClick = { attemptCapture(loginWebView, manual = true) },
-                        enabled = isYouTubeSessionOrigin(currentUrl.orEmpty()),
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) { Text(if (id) "Selesai masuk" else "Complete sign-in") }
-                }
-                if (blocked) {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text(
-                            if (id) "Google menolak login di jendela ini. Coba lagi, atau lanjut anonim saja, aplikasi tetap jalan."
-                            else "Google refused sign-in in this window. Try again, or continue anonymously; the app still works.",
-                            color = Muted, fontSize = 13.sp,
-                        )
-                        Row {
-                            Button(onClick = { blocked = false; loginWebView?.loadUrl(YOUTUBE_LOGIN_URL) }) {
-                                Text(if (id) "Coba lagi" else "Try again")
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            TextButton(onClick = onDismiss) {
-                                Text(if (id) "Lanjut anonim" else "Continue anonymously")
-                            }
-                        }
-                    }
-                }
-                if (loadProgress in 1..99) {
-                    LinearProgressIndicator(
-                        progress = { loadProgress / 100f },
-                        color = Accent,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (stalled && !blocked) {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text(
-                            if (id) "Verifikasi lama? Ketuk Ya di notifikasi Google, lalu tunggu sebentar. Kalau tetap macet, muat ulang halaman ini atau pilih Coba cara lain di halaman Google."
-                            else "Verification taking long? Tap Yes on the Google notification, then wait a moment. If it stays stuck, reload this page or choose Try another way on Google's page.",
-                            color = Muted, fontSize = 13.sp,
-                        )
-                        Row {
-                            Button(onClick = {
-                                stalled = false
-                                lastNavigationMs = System.currentTimeMillis()
-                                loginWebView?.reload()
-                            }) { Text(if (id) "Muat ulang" else "Reload") }
-                            Spacer(Modifier.width(10.dp))
-                            TextButton(onClick = onDismiss) {
-                                Text(if (id) "Lanjut anonim" else "Continue anonymously")
-                            }
-                        }
-                    }
-                }
-                if (rendererGone) {
-                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                        Text(
-                            if (id) "Halaman login tertutup sistem. Coba lagi ya."
-                            else "The sign-in page was closed by the system. Please retry.",
-                            color = Muted, fontSize = 13.sp,
-                        )
-                        Button(onClick = { rendererGone = false; webViewGen++ }) {
-                            Text(if (id) "Coba lagi" else "Retry")
-                        }
-                    }
-                }
-                if (!rendererGone) androidx.compose.runtime.key(webViewGen) { AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    onRelease = { if (loginWebView === it) loginWebView = null; flushCookiesAsync(); it.stopLoading(); it.destroy() },
-                    factory = { context ->
-                        WebView(context).apply {
-                            loginWebView = this
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.allowFileAccess = false
-                            settings.allowContentAccess = false
-                            settings.setSupportZoom(true)
-                            settings.builtInZoomControls = true
-                            settings.displayZoomControls = false
-                            settings.databaseEnabled = true
-                            settings.cacheMode = WebSettings.LOAD_DEFAULT
-                            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                            // Default WebView UA (Archive/Aura/InnerTune; build 54 login
-                            // succeeded on Bos phone). UA-clean from build 58 coincided
-                            // with slow 2FA, so it is reverted.
-                            CookieManager.getInstance().setAcceptCookie(true)
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                            webChromeClient = object : WebChromeClient() {
-                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                    loadProgress = newProgress
-                                }
-                            }
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
-                                    val scheme = request.url.scheme?.lowercase()
-                                    if (scheme != "http" && scheme != "https") {
-                                        // Google chain deep-link: load its HTTPS
-                                        // fallback instead of silently stopping.
-                                        intentFallbackUrl(request.url.toString())?.let { view.loadUrl(it) }
-                                        return true
-                                    }
-                                    return !isAllowedLoginHost(request.url.host)
-                                }
-                                override fun onRenderProcessGone(
-                                    view: WebView,
-                                    detail: android.webkit.RenderProcessGoneDetail,
-                                ): Boolean {
-                                    rendererGone = true
-                                    return true
-                                }
-                                override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                                    loadProgress = 0
-                                    currentUrl = url
-                                    lastNavigationMs = System.currentTimeMillis()
-                                    stalled = false
-                                }
-                                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-                                    currentUrl = url
-                                    lastNavigationMs = System.currentTimeMillis()
-                                }
-                                override fun onPageFinished(view: WebView, url: String) {
-                                    currentUrl = url
-                                    lastNavigationMs = System.currentTimeMillis()
-                                    // Persist trust cookies even if app is
-                                    // closed mid-verification.
-                                    if (url.contains("accounts.google.com"))
-                                        flushCookiesAsync()
-                                    if (isLoginBlockedUrl(url)) { blocked = true; return }
-                                    attemptCapture(view)
-                                }
-                            }
-                            // Do NOT clear cookies (Aura/InnerTune pattern): clearing forced
-                            // a fresh 2FA challenge on every login open and verification
-                            // crawled. Existing Google session lets ServiceLogin continue
-                            // straight to YouTube; Keluar still wipes the jar.
-                            loadUrl(YOUTUBE_LOGIN_URL)
-                        }
-                    },
-                ) }
-            }
-        }
-    }
-}
-
 @Composable
 private fun SettingsScreen(
     s: Strings,
@@ -1360,7 +872,6 @@ private fun SettingsScreen(
     onCheckUpdate: () -> Unit,
     updateChecking: Boolean,
     updateMessage: String?,
-    onCookieChanged: () -> Unit = {},
 ) {
     var crash by remember { mutableStateOf<String?>(null) }
     val ctx = LocalContext.current
@@ -1372,7 +883,16 @@ private fun SettingsScreen(
             Text("${s.language}: ${if (language == AppLanguage.ID) "Indonesia" else "English"}",
                 color = Muted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         }
-        item { AccountSection(language, onCookieChanged) }
+        item {
+            Text(
+                if (language == AppLanguage.ID)
+                    "Tanpa login. Beranda, Cari, dan Mix berjalan anonim. Cari memakai katalog Spotify, link YouTube/Spotify bisa ditempel."
+                else
+                    "No sign-in. Home, Search, and Mix run anonymously. Search uses the Spotify catalog; YouTube/Spotify links can be pasted.",
+                color = Muted, fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+        }
         item {
             NeuButton(
                 onClick = onCheckUpdate,
