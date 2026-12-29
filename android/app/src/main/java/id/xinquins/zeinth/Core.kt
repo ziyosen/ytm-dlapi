@@ -531,7 +531,7 @@ internal data class AnonymousShell(
 
 internal fun parseAnonymousShell(page: String): AnonymousShell {
     fun cfg(key: String): String? =
-        Regex("\"$key\"\s*:\s*\"([^\"]*)\"").find(page)?.groupValues?.get(1)
+        Regex("\"$key\"\\s*:\\s*\"([^\"]*)\"").find(page)?.groupValues?.get(1)
             ?.replace("\u003d", "=")?.replace("\u0026", "&")
             ?.takeIf { it.isNotBlank() }
     return AnonymousShell(
