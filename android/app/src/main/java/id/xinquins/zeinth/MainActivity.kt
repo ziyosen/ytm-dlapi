@@ -861,16 +861,6 @@ private fun SettingsScreen(
                 color = Muted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         }
         item {
-            Text(
-                if (language == AppLanguage.ID)
-                    "Tanpa login. Beranda, Cari, dan Mix berjalan anonim. Cari memakai katalog Spotify, link YouTube/Spotify bisa ditempel."
-                else
-                    "No sign-in. Home, Search, and Mix run anonymously. Search uses the Spotify catalog; YouTube/Spotify links can be pasted.",
-                color = Muted, fontSize = 13.sp,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-            )
-        }
-        item {
             NeuButton(
                 onClick = onCheckUpdate,
                 enabled = !updateChecking,
