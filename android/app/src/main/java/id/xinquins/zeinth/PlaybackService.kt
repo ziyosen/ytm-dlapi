@@ -7,6 +7,8 @@ import android.app.PendingIntent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.content.Intent
+import android.graphics.drawable.Icon
+import android.os.Bundle
 import android.net.Uri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -24,11 +26,13 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSessionService
+import com.google.common.collect.ImmutableList
 import com.metrolist.innertubex.extraction.ExtractedStream
 import java.io.File
 import java.io.IOException
@@ -188,14 +192,22 @@ class PlaybackService : MediaSessionService() {
         // Real media notification: cover/title/artist + prev/play-pause/next
         // from Media3, instead of the placeholder staying forever.
         val provider = DefaultMediaNotificationProvider.Builder(this)
+            .setNotificationId(1001)
             .setChannelId("zeinth-playback")
             .build()
         // Small icon must be an alpha-mask vector, not the bitmap logo.
         provider.setSmallIcon(R.drawable.ic_launcher_monochrome)
         setMediaNotificationProvider(provider)
+        // Keep the media card (and its transport controls) visible while
+        // buffering/idle instead of falling back to the placeholder.
+        setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_ALWAYS)
         mediaSession = MediaSession.Builder(this, player)
             .setId("zeinth")
             .setSessionActivity(sessionActivity)
+            // Explicit transport buttons for notification / lock screen / QS.
+            // Without preferences some OEM SystemUI surfaces show only the
+            // title even though in-app controls work.
+            .setMediaButtonPreferences(mediaButtonPreferences())
             // Load remote artworkUri into the notification cover.
             .setBitmapLoader(CacheBitmapLoader(DataSourceBitmapLoader.Builder(this).build()))
             .build()
@@ -205,6 +217,7 @@ class PlaybackService : MediaSessionService() {
         // learned about the session to post/update the media notification
         // (cover/title/artist/prev/play-pause/next). Register it explicitly.
         addSession(mediaSession!!)
+        triggerNotificationUpdate()
         instance = this
         scope.launch {
             while (true) {
@@ -233,12 +246,26 @@ class PlaybackService : MediaSessionService() {
             } else {
                 @Suppress("DEPRECATION") Notification.Builder(this)
             }
+            val playing = state.value.isPlaying || state.value.isBuffering
             val notification = builder
-                .setContentTitle("Zeinth Music")
-                .setContentText(state.value.current?.let { "${it.title} • ${it.artist}" } ?: "Siap memutar musik")
+                .setContentTitle(state.value.current?.title ?: "Zeinth Music")
+                .setContentText(state.value.current?.artist ?: "Siap memutar musik")
                 .setSmallIcon(R.drawable.ic_launcher_monochrome)
                 .setContentIntent(openApp)
                 .setOngoing(true)
+                // Placeholder must carry the same transport controls: it is
+                // what the user sees until Media3 replaces it, and on some
+                // devices it stayed visible with no skip/pause at all.
+                .addAction(notificationAction(R.drawable.ic_media_previous, "Sebelumnya", ACTION_PREVIOUS, 11))
+                .addAction(
+                    notificationAction(
+                        if (playing) R.drawable.ic_media_pause else R.drawable.ic_media_play,
+                        if (playing) "Jeda" else "Putar",
+                        ACTION_TOGGLE,
+                        12,
+                    ),
+                )
+                .addAction(notificationAction(R.drawable.ic_media_next, "Berikutnya", ACTION_NEXT, 13))
                 .build()
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(1001, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
@@ -248,6 +275,43 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun notificationAction(iconRes: Int, title: String, action: String, requestCode: Int): Notification.Action {
+        val pending = PendingIntent.getService(
+            this,
+            requestCode,
+            Intent(this, PlaybackService::class.java).setAction(action),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return Notification.Action.Builder(Icon.createWithResource(this, iconRes), title, pending).build()
+    }
+
+    private fun mediaButtonPreferences(): ImmutableList<CommandButton> {
+        fun button(icon: Int, command: Int, name: String, slot: Int, compactIndex: Int, iconRes: Int): CommandButton =
+            CommandButton.Builder(icon)
+                .setPlayerCommand(command)
+                .setDisplayName(name)
+                .setSlots(slot)
+                .setCustomIconResId(iconRes)
+                .setExtras(Bundle().apply {
+                    putInt(DefaultMediaNotificationProvider.COMMAND_KEY_COMPACT_VIEW_INDEX, compactIndex)
+                })
+                .build()
+        return ImmutableList.of(
+            button(
+                CommandButton.ICON_PREVIOUS, MediaTransport.commands[0],
+                "Sebelumnya", CommandButton.SLOT_BACK, 0, R.drawable.ic_media_previous,
+            ),
+            button(
+                CommandButton.ICON_PAUSE, MediaTransport.commands[1],
+                "Putar/Jeda", CommandButton.SLOT_CENTRAL, 1, R.drawable.ic_media_pause,
+            ),
+            button(
+                CommandButton.ICON_NEXT, MediaTransport.commands[2],
+                "Berikutnya", CommandButton.SLOT_FORWARD, 2, R.drawable.ic_media_next,
+            ),
+        )
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -255,6 +319,11 @@ class PlaybackService : MediaSessionService() {
         // Only claim foreground before a session exists; re-posting the
         // placeholder later overwrote Media3's media notification.
         if (mediaSession == null) startForegroundPlaceholder()
+        when (intent?.action) {
+            ACTION_TOGGLE -> { togglePlayPause(); triggerNotificationUpdate() }
+            ACTION_NEXT -> { next(); triggerNotificationUpdate() }
+            ACTION_PREVIOUS -> { previous(); triggerNotificationUpdate() }
+        }
         if (intent?.action == ACTION_PLAY_QUEUE) {
             val songs = runCatching {
                 val array = JSONArray(intent.getStringExtra(EXTRA_QUEUE) ?: "[]")
@@ -306,6 +375,7 @@ class PlaybackService : MediaSessionService() {
         player.setMediaItems(items, index.coerceIn(0, songs.lastIndex), 0)
         player.prepare()
         player.play()
+        triggerNotificationUpdate()
         ZeinthGraph.store.addRecent(songs[index.coerceIn(0, songs.lastIndex)])
         prefetchNext()
     }
@@ -437,6 +507,9 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         const val ACTION_PLAY_QUEUE = "id.xinquins.zeinth.PLAY_QUEUE"
+        const val ACTION_TOGGLE = "id.xinquins.zeinth.TOGGLE"
+        const val ACTION_NEXT = "id.xinquins.zeinth.NEXT"
+        const val ACTION_PREVIOUS = "id.xinquins.zeinth.PREVIOUS"
         const val EXTRA_QUEUE = "queue"
         const val EXTRA_INDEX = "index"
         private val state = MutableStateFlow(PlayerUiState())
@@ -473,4 +546,13 @@ internal object QueueNavigation {
         if (repeatAll) for (i in ids.lastIndex downTo current + 1) if (ids[i] != currentId) return i
         return null
     }
+}
+
+internal object MediaTransport {
+    // Order shown outside the app: previous, play/pause, next.
+    val commands = listOf(
+        Player.COMMAND_SEEK_TO_PREVIOUS,
+        Player.COMMAND_PLAY_PAUSE,
+        Player.COMMAND_SEEK_TO_NEXT,
+    )
 }
