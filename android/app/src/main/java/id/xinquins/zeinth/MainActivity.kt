@@ -716,29 +716,6 @@ private fun HomeScreen(
 ) {
     LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
         item { Header(s, language, onLanguage) }
-        // Honest source indicator + force refresh: no login exists, so
-        // Beranda is always anonymous and must say so.
-        if (home != null && !loading) {
-            item(key = "home-source", contentType = "header") {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        if (language == AppLanguage.ID) "Beranda anonim" else "Anonymous home",
-                        color = Muted,
-                        fontSize = 12.sp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    NeuButton(onClick = onRetry) {
-                        Text(
-                            if (language == AppLanguage.ID) "Muat ulang" else "Refresh",
-                            color = Accent, fontWeight = FontWeight.Bold, fontSize = 12.sp,
-                        )
-                    }
-                }
-            }
-        }
         if (loading) {
             item {
                 Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
