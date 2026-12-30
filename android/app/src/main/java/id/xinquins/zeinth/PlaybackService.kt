@@ -8,7 +8,6 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.content.Intent
 import android.graphics.drawable.Icon
-import android.os.Bundle
 import android.net.Uri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -26,13 +25,11 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSessionService
-import com.google.common.collect.ImmutableList
 import com.metrolist.innertubex.extraction.ExtractedStream
 import java.io.File
 import java.io.IOException
@@ -193,7 +190,7 @@ class PlaybackService : MediaSessionService() {
         // from Media3, instead of the placeholder staying forever.
         val provider = DefaultMediaNotificationProvider.Builder(this)
             .setNotificationId(1001)
-            .setChannelId("zeinth-playback")
+            .setChannelId(CHANNEL_ID)
             .build()
         // Small icon must be an alpha-mask vector, not the bitmap logo.
         provider.setSmallIcon(R.drawable.ic_launcher_monochrome)
@@ -204,10 +201,12 @@ class PlaybackService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, player)
             .setId("zeinth")
             .setSessionActivity(sessionActivity)
-            // Explicit transport buttons for notification / lock screen / QS.
-            // Without preferences some OEM SystemUI surfaces show only the
-            // title even though in-app controls work.
-            .setMediaButtonPreferences(mediaButtonPreferences())
+            // No setMediaButtonPreferences: Media3 source (1.11.2
+            // MediaSessionLegacyStub) strips ACTION_SKIP_TO_PREVIOUS/NEXT
+            // from the platform PlaybackState when SLOT_BACK/FORWARD custom
+            // buttons exist, and Android 13+ SystemUI derives its buttons
+            // from that state. Default provider already adds
+            // prev/play-pause/next in compact view.
             // Load remote artworkUri into the notification cover.
             .setBitmapLoader(CacheBitmapLoader(DataSourceBitmapLoader.Builder(this).build()))
             .build()
@@ -233,16 +232,19 @@ class PlaybackService : MediaSessionService() {
         runCatching {
             if (Build.VERSION.SDK_INT >= 26) {
                 val manager = getSystemService(NotificationManager::class.java)
-                manager?.createNotificationChannel(
-                    NotificationChannel("zeinth-playback", "Zeinth Music", NotificationManager.IMPORTANCE_LOW),
-                )
+                // New channel id: lockscreen visibility is fixed at channel
+                // creation, the old channel could hide transport controls
+                // on the lock screen (HyperOS). Public = controls visible.
+                val channel = NotificationChannel(CHANNEL_ID, "Zeinth Music", NotificationManager.IMPORTANCE_LOW)
+                channel.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                manager?.createNotificationChannel(channel)
             }
             val openApp = PendingIntent.getActivity(
                 this, 0, Intent(this, MainActivity::class.java),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             val builder = if (Build.VERSION.SDK_INT >= 26) {
-                Notification.Builder(this, "zeinth-playback")
+                Notification.Builder(this, CHANNEL_ID)
             } else {
                 @Suppress("DEPRECATION") Notification.Builder(this)
             }
@@ -252,6 +254,8 @@ class PlaybackService : MediaSessionService() {
                 .setContentText(state.value.current?.artist ?: "Siap memutar musik")
                 .setSmallIcon(R.drawable.ic_launcher_monochrome)
                 .setContentIntent(openApp)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setCategory(Notification.CATEGORY_TRANSPORT)
                 .setOngoing(true)
                 // Placeholder must carry the same transport controls: it is
                 // what the user sees until Media3 replaces it, and on some
@@ -285,33 +289,6 @@ class PlaybackService : MediaSessionService() {
         return Notification.Action.Builder(Icon.createWithResource(this, iconRes), title, pending).build()
     }
 
-    private fun mediaButtonPreferences(): ImmutableList<CommandButton> {
-        fun button(icon: Int, command: Int, name: String, slot: Int, compactIndex: Int, iconRes: Int): CommandButton =
-            CommandButton.Builder(icon)
-                .setPlayerCommand(command)
-                .setDisplayName(name)
-                .setSlots(slot)
-                .setCustomIconResId(iconRes)
-                .setExtras(Bundle().apply {
-                    putInt(DefaultMediaNotificationProvider.COMMAND_KEY_COMPACT_VIEW_INDEX, compactIndex)
-                })
-                .build()
-        return ImmutableList.of(
-            button(
-                CommandButton.ICON_PREVIOUS, MediaTransport.commands[0],
-                "Sebelumnya", CommandButton.SLOT_BACK, 0, R.drawable.ic_media_previous,
-            ),
-            button(
-                CommandButton.ICON_PAUSE, MediaTransport.commands[1],
-                "Putar/Jeda", CommandButton.SLOT_CENTRAL, 1, R.drawable.ic_media_pause,
-            ),
-            button(
-                CommandButton.ICON_NEXT, MediaTransport.commands[2],
-                "Berikutnya", CommandButton.SLOT_FORWARD, 2, R.drawable.ic_media_next,
-            ),
-        )
-    }
-
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -336,8 +313,10 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Keep music alive when the task is swiped away while playing.
-        if (!::player.isInitialized || !player.playWhenReady || player.mediaItemCount == 0) stopSelf()
+        // Keep the service (and queue) alive when the task is swiped away,
+        // also while paused: stopping here left the reopened app with a
+        // dead mini-player whose unpause button did nothing.
+        if (!::player.isInitialized || player.mediaItemCount == 0) stopSelf()
     }
 
     override fun onDestroy() {
@@ -380,7 +359,31 @@ class PlaybackService : MediaSessionService() {
         prefetchNext()
     }
 
-    fun togglePlayPause() { if (::player.isInitialized) runCatching { if (player.isPlaying) player.pause() else player.play() } }
+    fun togglePlayPause() {
+        if (!::player.isInitialized) return
+        runCatching {
+            when {
+                player.isPlaying -> player.pause()
+                // Stuck paused after error/idle/ended: play() alone does
+                // nothing, the player must be prepared again. This was the
+                // "close app, reopen, then unpause works" lifecycle bug.
+                player.playerError != null ||
+                    player.playbackState == Player.STATE_IDLE ||
+                    player.playbackState == Player.STATE_ENDED -> {
+                    retryJob?.cancel(); retries = 0; retryForId = null
+                    if (player.mediaItemCount > 0) {
+                        player.seekTo(player.currentMediaItemIndex, player.currentPosition)
+                        player.prepare()
+                    }
+                    player.play()
+                    state.value = state.value.copy(error = null)
+                }
+                else -> player.play()
+            }
+            publish()
+            triggerNotificationUpdate()
+        }
+    }
     fun next() {
         if (!::player.isInitialized) return
         runCatching {
@@ -506,6 +509,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     companion object {
+        const val CHANNEL_ID = "zeinth-playback-v2"
         const val ACTION_PLAY_QUEUE = "id.xinquins.zeinth.PLAY_QUEUE"
         const val ACTION_TOGGLE = "id.xinquins.zeinth.TOGGLE"
         const val ACTION_NEXT = "id.xinquins.zeinth.NEXT"
@@ -548,11 +552,3 @@ internal object QueueNavigation {
     }
 }
 
-internal object MediaTransport {
-    // Order shown outside the app: previous, play/pause, next.
-    val commands = listOf(
-        Player.COMMAND_SEEK_TO_PREVIOUS,
-        Player.COMMAND_PLAY_PAUSE,
-        Player.COMMAND_SEEK_TO_NEXT,
-    )
-}
